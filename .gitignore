@@ -1,0 +1,13 @@
+# macOS
+.DS_Store
+
+# Office lock files
+~$*
+
+# Local scratch — issue tracker working files are tracked, editor noise is not
+.scratch/**/.tmp/
+
+# Env
+.env
+.env.local
+*.local
