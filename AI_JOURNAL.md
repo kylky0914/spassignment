@@ -11,10 +11,12 @@ Required by §7 of the assignment. Assessed under §10 "Agentic workflow" (15%).
 ## Tools and models
 
 - **Claude Code** (CLI), model **Claude Opus 5**.
-- Skills vendored into the repo at `.claude/skills/` so the setup travels with the clone:
-  20 process skills from the `mattpocock-skills` plugin, 9 stack skills extracted from
-  `ecc-universal` (Go, React, PostgreSQL, API design). See `AGENTS.md` for the division of
-  labour between them.
+- **Process skills** — the `mattpocock-skills` plugin, installed at user scope rather than
+  vendored, so it is shared across projects and stays on its own release cadence.
+- **Stack skills** — 9 skills extracted from `ecc-universal` (Go, React, PostgreSQL, API design),
+  vendored into the repo at `.claude/skills/` so they travel with the clone. ECC ships no plugin,
+  so vendoring is the only way to pin them.
+- See `AGENTS.md` for the division of labour between the two sets.
 
 ## Decomposition and sequencing
 
