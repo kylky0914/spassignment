@@ -41,6 +41,12 @@ _Avoid_: State, condition, status
 One uploaded CSV, validated and applied as a single transaction.
 _Avoid_: Upload, batch, ingestion, job
 
+**Refused Import**:
+An upload declined whole, before validation runs, so it never becomes an Import. It produces no row
+outcomes at all — a Refused Import is therefore not a file of Rejected rows, and the
+`total = imported + rejected` invariant is never evaluated for it.
+_Avoid_: Rejected import, failed upload, aborted import
+
 **Accepted Set**:
 The rows of an Import that have passed validation. A parent reference resolves against the Accepted
 Set plus what is already stored — never against the raw file, since a Rejected row is never

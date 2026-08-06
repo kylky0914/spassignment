@@ -1,7 +1,7 @@
 # Deploy flow
 
-**Status: not yet decided — deliberately.** Recorded here so the gap stays visible instead of being
-discovered at submission time.
+**Local: decided.** See [ADR-0009](../adr/0009-local-container-topology.md).
+**Cloud: intent recorded, not decided.** Deliberately deferred to a later phase — see below.
 
 ## What the assignment actually asks for
 
@@ -15,33 +15,60 @@ Reading the brief before designing anything, because it bounds this tightly:
 | §10 Scoring | Infra **5%** — "Can deploy and run locally". Bonus **5%** — "e.g. hosting on cloud" |
 
 The graded bar is *reproducible local startup*, not a deployed URL. Effort spent on hosting competes
-with the 90% of the rubric that isn't Infra or Bonus.
+with the 90% of the rubric that isn't Infra or Bonus. That is why the local path is settled first and
+the cloud path waits until it works end to end.
 
-## Settled
+## Settled — local
 
-- The Go backend ships as a **Docker image**.
-- The local stack comes up via **Docker Compose** — Go API + PostgreSQL + frontend.
-- The target is `docker compose up` on a clean machine with no manual steps beyond what the README
-  documents.
-- **Cloud deployment is out of scope.** Revisit only if every graded row is already solid.
+All of this is recorded in [ADR-0009](../adr/0009-local-container-topology.md); the summary here is
+for orientation only.
 
-## Open
+- Three Compose services: `db` (`postgres:16-alpine`), `api` (Go), `web` (built SPA behind nginx).
+- The frontend is its own service. The Go binary does **not** embed the built assets.
+- Migrations run in-process at API startup; `api` waits on a `pg_isready` healthcheck.
+- The database starts **empty** — `grid_assets.csv` is uploaded through the app, not seeded.
+- Integration tests run against a separate `assets_test` database; `docker compose run --rm test`
+  works with only Docker installed.
+- Import tests **commit and truncate**; they must not roll back, or ADR-0003's deferred FK goes
+  untested.
 
-- Compose topology, and whether the Go binary serves the built frontend assets or the frontend runs
-  as its own service
-- Whether migrations run on container startup, as a one-shot init container, or as a documented
-  separate command
-- Multi-stage build layout and base image choice (`golang:x-alpine` builder → `distroless`/`alpine`
-  runtime, or scratch)
-- Seed/import path for `docs/take-home_assignment_kang_yang/grid_assets.csv` — is loading the sample
-  CSV part of `compose up`, or a separate documented command?
-- Whether any CI runs at all for a take-home, and if so whether it gates the PRs described in
-  [`git-flow.md`](./git-flow.md)
+## Phase 2 — cloud, intent only
 
-## When to decide
+Recorded so the reasoning is not re-derived. **Nothing here is decided, and no work starts on it
+until the local stack is verified working.**
 
-After `to-spec`, once the stack and module boundaries are fixed. Record the outcome as an ADR in
-`docs/adr/` — see [`domain.md`](./domain.md) for the ADR convention.
+| Piece | Intended | Notes |
+|---|---|---|
+| React SPA | **Cloudflare Pages** | Static hosting, no cold start, builds from git |
+| Go API | **Render**, from the Docker image | Free tier **spins down after 15 min idle; 30–60 s cold start** |
+| PostgreSQL | **Render Postgres** | Free instances **expire 30 days after creation**, then a 14-day grace period, then the data is deleted. One free database per account, 1 GB. |
 
-Do not invent any of this earlier. A Dockerfile written before the schema and module layout exist
-gets rewritten.
+**On the 30-day expiry.** It is survivable *because* this is deferred: the clock starts when the
+database is created, so creating it at the end of the project puts the expiry after the review and
+follow-up window rather than inside it. Creating it now would not.
+
+**The recorded fallback trigger:** if the review window looks like it will exceed 30 days, or a
+second free database is needed, move to **Neon** — its free plan does not expire (0.5 GB storage,
+100 compute-hours/month, scale-to-zero after 5 minutes idle). This is the only change of substance
+between the two options; everything else in the deployment is identical.
+
+**Two consequences that do not exist in the local design and must be built if this phase happens:**
+
+1. **CORS.** Under Compose, nginx proxies `/api` and the browser sees a single origin. Pages → Render
+   are different origins, so the Go API needs allowlist-driven CORS middleware with the permitted
+   origin supplied by environment variable.
+2. **Build-time API base URL.** `VITE_API_BASE_URL` is `/api` under Compose and the Render URL on
+   Pages. It is baked at build time, so the two builds are not interchangeable artefacts.
+
+**Document the cold start; do not defeat it.** A keep-alive pinger every 14 minutes is the common
+workaround and is not worth it — it works around the free tier's intent and adds a moving part that
+fails silently. A line beside the link in the README ("hosted on a free tier; the first request after
+idle takes up to a minute to wake") reads as awareness rather than a defect, and awareness is what
+Documentation (5%) is actually marked on.
+
+## Still open
+
+- Whether any CI runs at all, and if so whether it gates the PRs described in
+  [`git-flow.md`](./git-flow.md). ADR-0009's position is tests-only, if it happens.
+- Whether phase 2 happens at all. It is a 5% bonus against §8 listing cloud deployment as out of
+  scope; it proceeds only once every graded row is solid.
