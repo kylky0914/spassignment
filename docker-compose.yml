@@ -2,8 +2,8 @@
 # docs/adr/0009-local-container-topology.md. No manual step (migrations,
 # seeding, .env setup) is required beyond this command.
 #
-# `web` is not defined yet; it arrives in ticket 03. The shape here (db, api,
-# test) is meant to make adding it a clean insert.
+# `web` (ticket 03) is the third service: the built React SPA behind nginx,
+# proxying /api to `api` so the browser sees one origin.
 #
 # Credentials below are dev-only defaults for a local, throwaway database —
 # not secrets. Nothing is hardcoded in .go source; the API only ever reads
@@ -40,11 +40,26 @@ services:
     ports:
       - "8080:8080"
 
+  web:
+    build:
+      context: ./web
+      target: run
+      args:
+        # /api under Compose: nginx (web/nginx.conf) proxies it to `api` on
+        # the Compose network, so the browser sees one origin. Overridden at
+        # build time for the cloud phase — see docs/agents/deploy-flow.md.
+        VITE_API_BASE_URL: /api
+    depends_on:
+      - api
+    ports:
+      - "3001:80"
+
   # `docker compose run --rm test` runs the Go suite with only Docker
   # installed. Reuses the builder stage, which still has the toolchain and
   # full source tree that the `run` stage discards. Profile-gated so a plain
-  # `docker compose up` starts only db and api, per the ticket's acceptance
-  # criteria — `run` still works without passing --profile explicitly.
+  # `docker compose up` starts only db, api and web, per the ticket's
+  # acceptance criteria — `run` still works without passing --profile
+  # explicitly.
   test:
     profiles: ["test"]
     build:

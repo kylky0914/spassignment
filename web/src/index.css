@@ -1,0 +1,110 @@
+/*
+ * Minimal, sober baseline for a dense operations tool — not a marketing
+ * template. Neutral palette, no purple/gradient accents, no hero type.
+ * Later tickets (04-12) fill this in; this file intentionally stays small.
+ * See .claude/skills/frontend-design-direction (vendored on
+ * doc/spec-preparation; salvaged reasoning restated in ticket 03's prompt).
+ */
+:root {
+  --text: #3f3f46;
+  --text-muted: #71717a;
+  --text-heading: #18181b;
+  --bg: #ffffff;
+  --bg-subtle: #fafafa;
+  --border: #e4e4e7;
+  --accent: #2563eb;
+
+  --font-sans:
+    system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Consolas, monospace;
+
+  color-scheme: light dark;
+  font: 15px/1.5 var(--font-sans);
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #d4d4d8;
+    --text-muted: #a1a1aa;
+    --text-heading: #fafafa;
+    --bg: #18181b;
+    --bg-subtle: #202023;
+    --border: #303035;
+    --accent: #60a5fa;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: 600;
+  color: var(--text-heading);
+  line-height: 1.25;
+}
+
+h1 {
+  font-size: 1.375rem;
+  margin: 0 0 0.5rem;
+}
+
+h2 {
+  font-size: 1.125rem;
+  margin: 0 0 0.5rem;
+}
+
+p {
+  margin: 0 0 0.75rem;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+#root {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100svh;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  padding: 0.75rem 1.5rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.app-header__title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-heading);
+}
+
+.app-main {
+  flex: 1;
+  padding: 1.5rem;
+}
