@@ -55,9 +55,29 @@ Until they exist, state in the PR description what you actually ran.
 
 ## For agents
 
+**An agent writes only to a working branch. A human performs every merge.** That is the whole rule;
+everything below is its consequence.
+
+- **Never commit or push to `main` or `staging`** — not with a flag, not "just this once", not to fix
+  something small. Those branches change only when a human merges a PR into them.
+- **Any other branch is fair game to commit to** once asked. `<type>/<slug>` branches are where agent
+  work lands.
 - **Do not commit, push, or open PRs unless explicitly asked.** Prepare the branch and stop.
-- **Never merge a PR.** That is the reviewer's call, always.
-- Opening the PR is the human's step.
+- **Never merge a PR**, and never merge one branch into another to "catch up" without being asked.
+  Both are the human's call.
+
+### A branch cut from `staging` does not contain unmerged work
+
+This has already bitten once. A feature branch cut from `staging` contains what `staging` contains —
+which excludes anything still sitting in an open PR, however finished it looks locally. Cutting
+`docs/spec-preparation` from `staging` while the architecture-decisions PR was still open produced a
+branch with no `CONTEXT.md` and no `docs/adr/`, and a spec written there would have cited files that
+were not present.
+
+**Before starting work that builds on a previous branch, check that what you depend on is actually
+present** — `ls` the files, don't assume. If it is missing, say so and ask; the fix is either the
+human merging the parent PR or stacking this branch on the parent, and both are their decision, not
+yours.
 
 ## Enforcement
 
