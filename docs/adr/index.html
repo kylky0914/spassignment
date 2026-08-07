@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture Decisions — Asset Importer</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#161a21; --panel-2:#1c2129; --line:#262d38;
+    --ink:#e8ecf3; --muted:#98a2b3; --dim:#6b7688;
+    --accent:#7aa2f7; --green:#7bd88f; --amber:#e2b869; --red:#f07a7a; --violet:#bb9af7;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  }
+  @media (prefers-color-scheme: light){
+    :root{ --bg:#f7f8fa; --panel:#fff; --panel-2:#f2f4f7; --line:#e3e7ee;
+      --ink:#161a21; --muted:#5a6473; --dim:#8b95a5; --accent:#3563d1; --green:#2f8f52;
+      --amber:#a4761a; --red:#c2453f; --violet:#7a4fc4; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:15px/1.6 ui-sans-serif,-apple-system,"Segoe UI",Inter,Roboto,sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .wrap{max-width:1080px;margin:0 auto;padding:48px 24px 96px}
+  header{border-bottom:1px solid var(--line);padding-bottom:28px;margin-bottom:36px}
+  h1{font-size:30px;line-height:1.2;margin:0 0 8px;letter-spacing:-.02em}
+  .sub{color:var(--muted);max-width:66ch;margin:0}
+  .meta{margin-top:18px;display:flex;gap:8px;flex-wrap:wrap}
+  .pill{font:11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;
+    padding:6px 10px;border:1px solid var(--line);border-radius:999px;color:var(--muted);background:var(--panel)}
+
+  h2.sec{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);
+    margin:44px 0 16px;font-weight:600}
+
+  /* map */
+  .map{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;overflow-x:auto}
+  .map svg{display:block;min-width:640px;width:100%;height:auto}
+  .map text{font-family:ui-sans-serif,-apple-system,"Segoe UI",sans-serif}
+
+  /* cards */
+  .grid{display:grid;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  .card > summary{list-style:none;cursor:pointer;padding:18px 20px;display:grid;
+    grid-template-columns:auto 1fr auto;gap:14px;align-items:start}
+  .card > summary::-webkit-details-marker{display:none}
+  .card > summary:hover{background:var(--panel-2)}
+  .num{font:12px/1.5 var(--mono);color:var(--bg);background:var(--accent);
+    padding:4px 8px;border-radius:6px;font-weight:700}
+  .t{font-size:16px;font-weight:650;letter-spacing:-.01em;margin:0 0 4px}
+  .one{color:var(--muted);font-size:13.5px;margin:0}
+  .chev{color:var(--dim);font-size:12px;font-family:var(--mono);margin-top:4px}
+  .card[open] .chev{transform:rotate(90deg)}
+  .chev{transition:transform .15s ease;display:inline-block}
+  .body{padding:0 20px 20px;border-top:1px solid var(--line);margin-top:2px}
+  .body h4{font:11px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;
+    color:var(--dim);margin:20px 0 8px}
+  .body p{margin:0 0 10px;color:var(--ink);font-size:14px}
+  .body ul{margin:0;padding-left:18px;color:var(--ink);font-size:14px}
+  .body li{margin-bottom:8px}
+  code{font-family:var(--mono);font-size:.88em;background:var(--panel-2);
+    border:1px solid var(--line);border-radius:4px;padding:1px 5px}
+  .no{color:var(--red);font-weight:650}
+  .yes{color:var(--green);font-weight:650}
+  .ref{color:var(--dim);font-family:var(--mono);font-size:.86em}
+  .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .tag{font:10.5px/1 var(--mono);padding:4px 7px;border-radius:5px;
+    background:var(--panel-2);border:1px solid var(--line);color:var(--muted)}
+
+  /* outcome strip */
+  .strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:12px}
+  .out{background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  .out b{display:block;font-size:14px;margin-bottom:2px}
+  .out span{color:var(--muted);font-size:12.5px}
+
+  /* open questions */
+  .open{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--amber);
+    border-radius:10px;padding:16px 18px;margin-bottom:10px}
+  .open b{font-size:14px}
+  .open p{margin:4px 0 0;color:var(--muted);font-size:13.5px}
+  footer{margin-top:48px;padding-top:20px;border-top:1px solid var(--line);
+    color:var(--dim);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>Architecture decisions so far</h1>
+  <p class="sub">Nine decisions taken on the asset importer. Each was a real fork in the road; the
+  reasoning is recorded so it doesn't have to be rediscovered in review. One of them —
+  <b>0005</b> — has had its reasoning rewritten since, and says so.</p>
+  <div class="meta">
+    <span class="pill">9 accepted</span>
+    <span class="pill">0 superseded</span>
+    <span class="pill">1 rationale revised</span>
+    <span class="pill">docs/adr</span>
+  </div>
+</header>
+
+<h2 class="sec">How they fit together</h2>
+<div class="map">
+<svg viewBox="0 0 900 392" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The nine ADRs grouped into import behaviour, storage and schema, and read path and delivery">
+  <text x="20" y="18" font-size="10.5" font-family="var(--mono)" fill="var(--accent)" font-weight="700" letter-spacing="1.4">IMPORT BEHAVIOUR</text>
+  <text x="310" y="18" font-size="10.5" font-family="var(--mono)" fill="var(--violet)" font-weight="700" letter-spacing="1.4">STORAGE &amp; SCHEMA</text>
+  <text x="600" y="18" font-size="10.5" font-family="var(--mono)" fill="var(--green)" font-weight="700" letter-spacing="1.4">READ PATH &amp; DELIVERY</text>
+
+  <g>
+    <rect x="20" y="36" width="280" height="92" rx="10" fill="var(--panel-2)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="36" y="60" font-size="11" font-family="var(--mono)" fill="var(--accent)" font-weight="700">ADR-0001</text>
+    <text x="36" y="84" font-size="13.5" fill="var(--ink)" font-weight="600">Partial import</text>
+    <text x="36" y="104" font-size="12" fill="var(--muted)">constrained upsert, four outcomes</text>
+  </g>
+  <g>
+    <rect x="20" y="140" width="280" height="92" rx="10" fill="var(--panel-2)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="36" y="164" font-size="11" font-family="var(--mono)" fill="var(--accent)" font-weight="700">ADR-0002</text>
+    <text x="36" y="188" font-size="13.5" fill="var(--ink)" font-weight="600">Parent present + accepted</text>
+    <text x="36" y="208" font-size="12" fill="var(--muted)">fixpoint over the accepted set</text>
+  </g>
+  <g>
+    <rect x="20" y="244" width="280" height="92" rx="10" fill="var(--panel-2)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="36" y="268" font-size="11" font-family="var(--mono)" fill="var(--accent)" font-weight="700">ADR-0007</text>
+    <text x="36" y="292" font-size="13.5" fill="var(--ink)" font-weight="600">2,000 rows per upload</text>
+    <text x="36" y="312" font-size="12" fill="var(--muted)">an oversized file is refused whole</text>
+  </g>
+
+  <g>
+    <rect x="310" y="36" width="280" height="92" rx="10" fill="var(--panel-2)" stroke="var(--violet)" stroke-width="1.5"/>
+    <text x="326" y="60" font-size="11" font-family="var(--mono)" fill="var(--violet)" font-weight="700">ADR-0003</text>
+    <text x="326" y="84" font-size="13.5" fill="var(--ink)" font-weight="600">Hierarchy in the schema</text>
+    <text x="326" y="104" font-size="12" fill="var(--muted)">composite FK, deferred, plus CHECK</text>
+  </g>
+  <g>
+    <rect x="310" y="140" width="280" height="92" rx="10" fill="var(--panel-2)" stroke="var(--violet)" stroke-width="1.5"/>
+    <text x="326" y="164" font-size="11" font-family="var(--mono)" fill="var(--violet)" font-weight="700">ADR-0004</text>
+    <text x="326" y="188" font-size="13.5" fill="var(--ink)" font-weight="600">asset_id is the PK</text>
+    <text x="326" y="208" font-size="12" fill="var(--muted)">no surrogate</text>
+  </g>
+  <g>
+    <rect x="310" y="244" width="280" height="92" rx="10" fill="var(--panel-2)" stroke="var(--violet)" stroke-width="1.5"/>
+    <text x="326" y="268" font-size="11" font-family="var(--mono)" fill="var(--violet)" font-weight="700">ADR-0005</text>
+    <text x="326" y="292" font-size="13.5" fill="var(--ink)" font-weight="600">Adjacency list</text>
+    <text x="326" y="312" font-size="12" fill="var(--muted)">WITH RECURSIVE, depth ≤ 3</text>
+  </g>
+
+  <g>
+    <rect x="600" y="36" width="280" height="92" rx="10" fill="var(--panel-2)" stroke="var(--green)" stroke-width="1.5"/>
+    <text x="616" y="60" font-size="11" font-family="var(--mono)" fill="var(--green)" font-weight="700">ADR-0006</text>
+    <text x="616" y="84" font-size="13.5" fill="var(--ink)" font-weight="600">Lazy tree loading</text>
+    <text x="616" y="104" font-size="12" fill="var(--muted)">roots, then children on expand</text>
+  </g>
+  <g>
+    <rect x="600" y="140" width="280" height="92" rx="10" fill="var(--panel-2)" stroke="var(--green)" stroke-width="1.5"/>
+    <text x="616" y="164" font-size="11" font-family="var(--mono)" fill="var(--green)" font-weight="700">ADR-0008</text>
+    <text x="616" y="188" font-size="13.5" fill="var(--ink)" font-weight="600">pgx/v5 used directly</text>
+    <text x="616" y="208" font-size="12" fill="var(--muted)">no ORM, no query generator</text>
+  </g>
+  <g>
+    <rect x="600" y="244" width="280" height="92" rx="10" fill="var(--panel-2)" stroke="var(--green)" stroke-width="1.5"/>
+    <text x="616" y="268" font-size="11" font-family="var(--mono)" fill="var(--green)" font-weight="700">ADR-0009</text>
+    <text x="616" y="292" font-size="13.5" fill="var(--ink)" font-weight="600">Three Compose services</text>
+    <text x="616" y="312" font-size="12" fill="var(--muted)">migrations run at API startup</text>
+  </g>
+
+  <text x="20" y="372" font-size="11.5" fill="var(--dim)">What the file may do (left) → what the database guarantees (middle) → what the client and the container see (right)</text>
+</svg>
+</div>
+
+<h2 class="sec">The decisions</h2>
+<div class="grid">
+
+  <details class="card" open>
+    <summary>
+      <span class="num">0001</span>
+      <span>
+        <p class="t">Partial import with constrained upsert</p>
+        <p class="one">Valid rows commit, invalid rows are reported — in one transaction. Existing
+        assets update their attributes but <span class="no">never</span> their structure.</p>
+      </span>
+      <span class="chev">›</span>
+    </summary>
+    <div class="body">
+      <h4>Why</h4>
+      <p><span class="ref">§4.1</span> allowed all-or-nothing or partial. Dirty upstream extracts are
+      the normal input <span class="ref">(§1)</span>, so an importer that rejects a whole file over a
+      few bad rows reproduces the problem it exists to solve — on the supplied fixture,
+      all-or-nothing imports nothing.</p>
+      <p>A row whose <code>asset_id</code> already exists is <span class="yes">upserted</span>, but
+      only Attribute Fields may change. Touching <code>asset_type</code> or
+      <code>parent_asset_id</code> is a rejection. Upstream emits full snapshots, not deltas, so
+      rejecting every re-extract would be the same failure in another coat.</p>
+
+      <h4>Rejected alternatives</h4>
+      <ul>
+        <li><b>Reject on conflict</b> — simplest, no mutability policy. But a clean re-extract from
+        the same upstream would fail wholesale.</li>
+        <li><b>Full upsert</b> — makes structural change an import side-effect: re-parenting silently
+        moves a subtree and rewrites every ancestor's <span class="ref">§4.3</span> descendant counts.</li>
+      </ul>
+
+      <h4>Consequences — every row lands in exactly one bucket</h4>
+      <div class="strip">
+        <div class="out"><b style="color:var(--green)">Inserted</b><span>new asset_id</span></div>
+        <div class="out"><b style="color:var(--accent)">Updated</b><span>attributes changed</span></div>
+        <div class="out"><b style="color:var(--muted)">Unchanged</b><span>byte-identical row</span></div>
+        <div class="out"><b style="color:var(--red)">Rejected</b><span>with a reason</span></div>
+      </div>
+      <p style="margin-top:12px"><code>total = imported + rejected</code>, where
+      <code>imported = inserted + updated + unchanged</code>. Unchanged is split out because the
+      per-row comparison already exists to catch structural changes — and without it, re-uploading a
+      file reports "203 updated" when nothing moved.</p>
+      <div class="tags"><span class="tag">§4.1</span><span class="tag">§8</span><span class="tag">transaction</span></div>
+    </div>
+  </details>
+
+  <details class="card">
+    <summary>
+      <span class="num">0002</span>
+      <span>
+        <p class="t">A parent must be present <em>and accepted</em></p>
+        <p class="one">Validation runs as a fixpoint over the accepted set, so cascade rejection
+        falls out of the parent-exists rule instead of being a separate feature.</p>
+      </span>
+      <span class="chev">›</span>
+    </summary>
+    <div class="body">
+      <h4>Why</h4>
+      <p><span class="ref">§4.1</span> says a parent "must already exist in PostgreSQL or be present
+      somewhere in the uploaded file." Read literally, "present" includes rows that were themselves
+      rejected — which would insert children of assets that never persist, and the foreign key would
+      stop us anyway. We read it as <b>present and itself accepted</b>, recorded as an assumption
+      under <span class="ref">§11</span>.</p>
+      <p>Mechanically: reject, re-check the survivors, repeat until stable. The same pass also
+      satisfies §4.1's root-resolution bullet.</p>
+
+      <h4>Consequences</h4>
+      <p>A rejected row can reject its descendants. Those are counted as <b>cascade rejections</b> and
+      reported separately from <b>direct rejections</b> — a cascade clears on its own once its
+      ancestor is fixed, so the user needs to know how many problems they actually have to solve.</p>
+
+      <h4>Testing gap, stated openly</h4>
+      <p>The supplied fixture can't distinguish this rule from plain root resolution:
+      <code>PNL-CY-D</code> is the only row whose validity depends on it, and it fails either way. A
+      discriminating test — a valid panel under a switchboard rejected for a non-structural reason,
+      e.g. negative <code>rating_kva</code> — has to be written by hand. Passing on
+      <code>grid_assets.csv</code> proves nothing here.</p>
+      <div class="tags"><span class="tag">§4.1</span><span class="tag">§11</span><span class="tag">fixpoint</span></div>
+    </div>
+  </details>
+
+  <details class="card">
+    <summary>
+      <span class="num">0003</span>
+      <span>
+        <p class="t">Hierarchy rules live in the schema, not only in Go</p>
+        <p class="one">A composite FK plus a <code>CHECK</code> make an invalid hierarchy
+        structurally unrepresentable. Go still checks first, for the error messages.</p>
+      </span>
+      <span class="chev">›</span>
+    </summary>
+    <div class="body">
+      <h4>What the schema carries</h4>
+      <ul>
+        <li>a denormalised <code>parent_type</code> column</li>
+        <li>a shadow key <code>UNIQUE (id, asset_type)</code></li>
+        <li>a composite FK <code>(parent_id, parent_type) → (id, asset_type)</code> so
+        <code>parent_type</code> cannot lie about the row it points at</li>
+        <li>a <code>CHECK</code> encoding §3's permitted-parent table itself</li>
+      </ul>
+      <p><span class="ref">§6</span> asks us to reason about self-referencing relationships; making
+      the invalid states unrepresentable is the strongest available answer. The importer still
+      implements every rule in Go — <span class="ref">§4.2</span> wants a per-row message, and partial
+      import must know what will be rejected <em>before</em> it commits. The schema is a backstop.</p>
+
+      <h4>Consequences</h4>
+      <p>The permitted-parent matrix now exists twice. If they drift, the database wins silently — so
+      a test driving the same type/parent-type pairs through both paths is <b>required, not
+      optional</b>.</p>
+      <p><code>parent_type</code> carries no independent information; it exists solely to support the
+      constraint and must be written on every insert.</p>
+      <p>Side effect worth knowing: this makes <code>asset_type</code> genuinely immutable for any
+      asset with children — changing it would orphan every child's <code>parent_type</code>. That
+      reinforces ADR-0001's structural-field rule at the storage layer rather than in application
+      logic.</p>
+
+      <h4>The deferral is load-bearing</h4>
+      <p>The composite FK is <code>DEFERRABLE INITIALLY DEFERRED</code>. <span class="ref">§2</span>
+      allows a child before its parent in the same file, so writing rows in file order would fail the
+      forward reference at line 85. Deferring to <code>COMMIT</code> makes insert order irrelevant.
+      Verified on PostgreSQL 16.14: deferral postpones the check, it does not waive it — a parent that
+      never arrives still fails, at commit rather than at insert.</p>
+      <div class="tags"><span class="tag">§3</span><span class="tag">§6</span><span class="tag">PG 16.14</span><span class="tag">DEFERRABLE</span></div>
+    </div>
+  </details>
+
+  <details class="card">
+    <summary>
+      <span class="num">0004</span>
+      <span>
+        <p class="t"><code>asset_id</code> is the primary key, with no surrogate</p>
+        <p class="one">It's already the public identifier in the route, so a generated key would add
+        a resolution step to every lookup and buy nothing back.</p>
+      </span>
+      <span class="chev">›</span>
+    </summary>
+    <div class="body">
+      <h4>Why</h4>
+      <p><code>assets.asset_id text PRIMARY KEY</code> rather than a <code>bigint</code>/<code>uuid</code>
+      with a unique constraint alongside. <span class="ref">§4.4</span> requires a stable
+      <code>/…/{asset_id}</code> route, so <code>asset_id</code> is public regardless; a surrogate
+      adds indirection to every lookup and to the self-referencing FK without changing what the routes
+      expose.</p>
+      <p>The brief never designates a key — only that "Asset IDs must be unique"
+      <span class="ref">(§4.1)</span>, with schema design handed to us <span class="ref">(§6)</span>.
+      <span class="ref">§2</span>'s "220 fictional assets" matches the distinct <code>asset_id</code>
+      count exactly, which corroborates the choice without mandating it.</p>
+
+      <h4>The cost we accepted</h4>
+      <p>If upstream changes its identifier scheme, or a second source collides, the migration is
+      painful — the key cascades through <code>parent_asset_id</code> on every child row. Bought in
+      exchange for a schema a reviewer can read directly. Belongs in
+      <code>KNOWN_LIMITATIONS.md</code>.</p>
+      <div class="tags"><span class="tag">§4.4</span><span class="tag">§6</span><span class="tag">natural key</span></div>
+    </div>
+  </details>
+
+  <details class="card">
+    <summary>
+      <span class="num">0005</span>
+      <span>
+        <p class="t">Adjacency list with <code>WITH RECURSIVE</code></p>
+        <p class="one">Not a closure table, not <code>ltree</code>. <span class="ref">§3</span> caps
+        depth at three, so the deepest walk any of them could shortcut is two joins.</p>
+      </span>
+      <span class="chev">›</span>
+    </summary>
+    <div class="body">
+      <h4>Why</h4>
+      <p>Plain <code>parent_asset_id → asset_id</code>, traversed with recursive CTEs. Closure tables,
+      materialised paths and <code>ltree</code> all buy cheaper reads on <b>deep</b> trees at the cost
+      of maintenance on write. <span class="ref">§3</span>'s hierarchy is at most three levels deep,
+      so there is no read cost to buy down.</p>
+      <p>The depth cap is a <b>domain invariant, not a property of the dataset</b>. §3's permitted-parent
+      table is strictly levelled — substation → transformer/LV board/switchboard → panel — so no legal
+      tree can be deeper however many assets exist. The argument holds at 220 rows and at 500,000.</p>
+      <p><code>WITH RECURSIVE</code> also gives <code>CYCLE</code> detection natively (PostgreSQL 14+),
+      which <span class="ref">§4.1</span> requires.</p>
+
+      <h4>This rationale was rewritten</h4>
+      <p>The first version argued from the fixture's ~220 rows, which made the decision look contingent
+      on a dataset size that <b>ADR-0006 has since declined to bound</b>. The row-count argument was
+      removed deliberately rather than quietly — it was never the real reason. ADR-0006 reinforces the
+      replacement from the read side: lazy loading makes every traversal either one hop or a bounded
+      three-hop walk, and neither is the subtree scan a closure table exists to accelerate.</p>
+
+      <h4>Rejected alternatives</h4>
+      <ul>
+        <li><b>Closure table</b> — a row per ancestor-descendant pair, maintained on every insert.
+        Worth it when subtree queries dominate at scale; here it triples the write path to avoid a
+        three-level walk.</li>
+        <li><b><code>ltree</code></b> — an extension dependency plus a path column to keep in sync,
+        for the same reason.</li>
+        <li><b>Materialised path</b> — cheapest to read, but re-parenting rewrites whole subtrees.</li>
+      </ul>
+      <p>Recorded because a reviewer looking at a hierarchy will reasonably ask why a closure table
+      wasn't used. The answer is <b>depth</b>, not scale, and it shouldn't have to be rediscovered.</p>
+      <div class="tags"><span class="tag">§3</span><span class="tag">§4.1</span><span class="tag">CYCLE</span><span class="tag">rationale revised</span></div>
+    </div>
+  </details>
+
+  <details class="card">
+    <summary>
+      <span class="num">0006</span>
+      <span>
+        <p class="t">The explorer loads the hierarchy lazily</p>
+        <p class="one">Roots first, children on expand. Eager first paint costs O(total assets) and
+        nothing bounds that number.</p>
+      </span>
+      <span class="chev">›</span>
+    </summary>
+    <div class="body">
+      <h4>Why — and this one reversed</h4>
+      <p>Eager was chosen first, on the strength of the fixture: 220 rows is ~26&nbsp;KB, and a client
+      holding every edge can derive children, ancestors and expansion state without asking again. It
+      was reopened because <b>the fixture is not the domain it represents</b> — a real asset register
+      is not 220 rows, and <span class="ref">§1</span> frames the input as an ongoing feed from
+      upstream systems.</p>
+      <p>The argument that settled it needs no row count. Everything else on the read path is already
+      independent of total size: children are bounded by <b>fan-out</b> (127 panels across 29
+      switchboards in the fixture — a ratio that doesn't move as the register grows), ancestors by
+      <span class="ref">§3</span>'s depth cap, and search measures 77.6&nbsp;ms unindexed at 500,000
+      rows. Only eager's first paint scales with N. <b>Total asset count is therefore deliberately not
+      a constraint of this design.</b></p>
+
+      <h4>The endpoint surface</h4>
+      <ul>
+        <li><code>/assets/roots</code> — <b>not in §6's example list, and that list cannot work without
+        it.</b> <code>/{id}/children</code> and <code>/{id}/ancestors</code> both need an id, and a cold
+        tree has no id. The examples have no bootstrap call.</li>
+        <li><code>/{id}/children</code> — <b>structurally required.</b> An adjacency list stores parent
+        pointers, which point <em>up</em>; a client holding a subset of the edge set cannot invert an
+        edge it doesn't hold. There is no client-side substitute.</li>
+        <li><code>/{id}/ancestors</code> — collapses a strictly sequential walk of unknown depth into
+        one recursive CTE. This is what makes <span class="ref">§4.4</span>'s "expand to reveal
+        ancestors" a single request.</li>
+      </ul>
+      <p>Collection endpoints return <code>{ items: [...] }</code>, never a bare array, so pagination
+      stays additive rather than breaking. Search stays server-side — it is the first thing to break
+      under lazy loading, since a client can only match what it has already fetched.</p>
+
+      <h4>What lazy costs</h4>
+      <ul>
+        <li>Per-node loading, empty and error states — §4.3 asks for these once; lazy multiplies them.</li>
+        <li>Post-import invalidation becomes real: some branches fetched, some stale, some referring to
+        rows just rejected. <b>TanStack Query</b> holds the cache and turns this into one call —
+        a consequence of this decision, not an independent one.</li>
+        <li><code>CREATE INDEX ON assets (parent_asset_id)</code> moves from good practice to hot path.</li>
+        <li><b>The root list is unpaginated and is the first thing that gives out as the register
+        grows</b> — substations are a roughly fixed fraction of any register (≈17 assets per
+        substation), so root count scales with N while fan-out does not.</li>
+      </ul>
+      <div class="tags"><span class="tag">§4.3</span><span class="tag">§4.4</span><span class="tag">§6</span><span class="tag">reversed</span></div>
+    </div>
+  </details>
+
+  <details class="card">
+    <summary>
+      <span class="num">0007</span>
+      <span>
+        <p class="t">An import is capped at 2,000 rows, and an oversized file is refused whole</p>
+        <p class="one">A size limit is a file-level precondition, not a row-level defect — so it does
+        <span class="no">not</span> contradict ADR-0001's partial import.</p>
+      </span>
+      <span class="chev">›</span>
+    </summary>
+    <div class="body">
+      <h4>Why 2,000</h4>
+      <p>It keeps the import inside a single multi-row <code>INSERT … ON CONFLICT</code>. PostgreSQL
+      allows 65,535 bind parameters per statement and the row is 12 columns wide, putting that
+      statement's ceiling at 5,461 rows. 2,000 rows is 24,000 parameters — <b>37% of the limit</b>,
+      2.7× headroom, ~9× the supplied fixture. The headroom is deliberate: the cap shouldn't turn
+      fragile if a column is added.</p>
+      <p><b>The ceiling is a property of the chosen statement shape, not a law of the database.</b>
+      <code>INSERT … SELECT * FROM unnest($1::text[], …)</code> passes 12 array parameters whatever the
+      row count and has no ceiling at all — see ADR-0008 for why it was declined. So the cap rests on
+      two legs, and the weaker one is named first: it is a <b>deliberate demo constraint</b> that
+      happens to sit comfortably inside a limit we met independently.</p>
+
+      <h4>Why the whole file, not the first 2,000 rows</h4>
+      <p>A 2,001-row file is not 2,000 good rows plus one bad one. Truncating makes the outcome depend
+      on file order, which <span class="ref">§2</span> forbids in the strongest terms the brief uses,
+      and it files unexamined rows alongside genuine failures like <code>TX-NEG</code> on the §4.2
+      results screen — telling the user something untrue.</p>
+      <p>Hence a distinct outcome: a <b>Refused Import</b> produces no row outcomes at all, so
+      <code>total = imported + rejected</code> is never evaluated for it. ADR-0001's four-outcome model
+      is untouched.</p>
+
+      <h4>Consequences</h4>
+      <ul>
+        <li>The limit is stated <b>in the upload UI</b> before a file is picked, and the client counts
+        rows so the user gets the answer without a round trip. The server check stays authoritative —
+        the client check is UX, not enforcement.</li>
+        <li>The API distinguishes the two failures: a Refused Import is an HTTP error (413), not a 200
+        carrying a rejection list. An import with rejected rows succeeded; an oversized one never
+        started.</li>
+        <li>Reaching a large register takes several uploads, which makes the second-import case the
+        normal path rather than a hypothetical — exactly the case ADR-0002 already covers.</li>
+        <li>Lifting the cap means switching the statement to <code>unnest</code> arrays, not adding
+        chunking.</li>
+      </ul>
+      <div class="tags"><span class="tag">§2</span><span class="tag">§4.2</span><span class="tag">demo constraint</span><span class="tag">413</span></div>
+    </div>
+  </details>
+
+  <details class="card">
+    <summary>
+      <span class="num">0008</span>
+      <span>
+        <p class="t"><code>pgx/v5</code> used directly — no ORM, no query generator</p>
+        <p class="one">Every query that matters is a recursive CTE, and no Go ORM turns one of those
+        into a chained method call.</p>
+      </span>
+      <span class="chev">›</span>
+    </summary>
+    <div class="body">
+      <h4>Why</h4>
+      <p>Ancestors, and the per-substation descendant counts <span class="ref">§4.3</span> asks for,
+      are <code>WITH RECURSIVE</code> whatever sits above them. That collapses the usual ORM-versus-SQL
+      argument into a narrower one: how much machinery do you want wrapped around a SQL string you were
+      always going to write by hand?</p>
+
+      <h4>Rejected alternatives</h4>
+      <ul>
+        <li><b>gorm</b> — its query builder has no representation for a recursive CTE, so every
+        traversal falls through to <code>Raw().Scan()</code> and bypasses the ORM entirely. Its
+        self-referencing association models one hop; none of the required queries is one hop.</li>
+        <li><b>sqlc</b> — the closer call, and <span class="yes">good on the read path</span>: typed
+        scan code, recursive CTEs included, with column and type mismatches caught at generate time.
+        <b>It was declined on the write path.</b> sqlc generates from <em>static</em> SQL, and the
+        import writes a variable number of rows, which a <code>VALUES</code> list cannot express
+        statically. Every workaround means choosing the insert mechanism to satisfy the code
+        generator — a bad constraint on the most consequential write in the application.</li>
+      </ul>
+
+      <h4>The import statement, and why not <code>unnest</code></h4>
+      <p><code>unnest</code> is the better choice at volume and is ADR-0007's route to lifting the cap.
+      It was declined <em>now</em> for a correctness reason, not a stylistic one: it requires transposing
+      row-shaped records into 12 parallel column-shaped slices, and a slice that drifts out of alignment
+      produces rows assembled from mixed-up field values — <b>silently, with no error from Postgres and
+      no failing constraint</b>. A <code>VALUES</code> list keeps row data row-shaped, so that failure
+      mode doesn't exist.</p>
+
+      <h4>Consequences</h4>
+      <p>Scan code is hand-written for roughly seven query shapes, and column-list mistakes are runtime
+      errors rather than compile errors — the composite FK and ADR-0003's cross-check test are what
+      catch them, so integration tests against a real PostgreSQL are not optional. In exchange,
+      transactions sit in the same file as the SQL they wrap, which is what §10's "clear contracts,
+      validation and transactions" asks to be able to read.</p>
+      <div class="tags"><span class="tag">§5</span><span class="tag">§10</span><span class="tag">recursive CTE</span><span class="tag">no codegen</span></div>
+    </div>
+  </details>
+
+  <details class="card">
+    <summary>
+      <span class="num">0009</span>
+      <span>
+        <p class="t">Three Compose services, migrations at API startup</p>
+        <p class="one"><code>docker compose up</code> is the whole contract. If it needs a second
+        command to produce a working app, this decision has been violated.</p>
+      </span>
+      <span class="chev">›</span>
+    </summary>
+    <div class="body">
+      <h4>The decisions</h4>
+      <ul>
+        <li><b>The frontend is its own service</b>, not assets embedded in the Go binary. Embedding is
+        fewer moving parts but couples the builds — the API image couldn't be built without first
+        running Vite. A separate service also makes §5's "communicates only with your backend API" a
+        boundary visible in the Compose file rather than a claim in a README.</li>
+        <li><b>Migrations run in-process at API startup</b>, golang-migrate as a library. A documented
+        <code>make migrate</code> would be the one manual step §5 asks us to remove.</li>
+        <li><b>The API waits on a healthcheck</b>, not a sleep — otherwise the migration races
+        PostgreSQL's first boot and <code>compose up</code> fails intermittently on exactly the clean
+        machine Infra is scored on.</li>
+        <li><b><code>postgres:16-alpine</code>, pinned.</b> ADR-0003's deferred-FK behaviour and the
+        search benchmarks were verified against 16.14. Pin what was tested, not what's newest.</li>
+        <li><b>The database starts empty.</b> Auto-seeding <code>grid_assets.csv</code> would bypass
+        §4.1 — the largest single share of the assessment, and the first thing a reviewer wants to
+        watch work.</li>
+      </ul>
+
+      <h4>Import tests must commit, not roll back</h4>
+      <p>The usual hygiene is to wrap each test in a transaction and roll it back. <b>That would
+      quietly void the most important guarantee in the schema.</b> ADR-0003's composite FK is
+      <code>DEFERRABLE INITIALLY DEFERRED</code>, so its check fires at <code>COMMIT</code> — a test
+      that never commits never exercises it. The fixture's forward reference at line 85 would pass such
+      a suite whether or not the deferral works, and so would a parent that never arrives, which is
+      supposed to fail. Import tests <b>commit and then <code>TRUNCATE</code></b>.</p>
+
+      <h4>Tests</h4>
+      <p>A separate <code>assets_test</code> database on the same instance, plus a <code>test</code>
+      service so <code>docker compose run --rm test</code> works with only Docker installed.
+      <code>testcontainers-go</code> is the better default when tests must run with no Compose file at
+      all — here Compose is already the specified mechanism.</p>
+      <div class="tags"><span class="tag">§5</span><span class="tag">Infra 5%</span><span class="tag">PG 16.14</span><span class="tag">DEFERRABLE</span></div>
+    </div>
+  </details>
+
+</div>
+
+<h2 class="sec">Settled without an ADR</h2>
+<div class="open" style="border-left-color:var(--green)">
+  <b>Descendant counts are computed per request, folded into <code>GET /assets/{id}</code></b>
+  <p>Scoped to one subtree, so the work is bounded by fan-out rather than by total assets. Maintaining
+  them on write would mean a second denormalisation to avoid a query over ~17 rows.</p>
+</div>
+<div class="open" style="border-left-color:var(--green)">
+  <b>Tree expansion is <code>ancestors ∪ userToggled</code></b>
+  <p>Ancestors come from the server and are always expanded — you can't collapse an ancestor of the
+  selected node, because that would hide the selection. No effect, no seeding, so the stale-expansion
+  bug class is unavailable rather than merely avoided.</p>
+</div>
+<div class="open" style="border-left-color:var(--green)">
+  <b>A GIN trigram index backs partial search</b>
+  <p>A <code>lower()</code> btree index cannot serve <code>ILIKE '%term%'</code> — a leading wildcard
+  defeats btree entirely, so there is no middle option. The rule both this and ADR-0005 follow:
+  decline scale machinery that costs application code and write-path maintenance; accept scale
+  insurance that costs one line of DDL and none.</p>
+</div>
+<div class="open" style="border-left-color:var(--green)">
+  <b>CSV line numbers count embedded newlines</b>
+  <p><code>lineNumber += 1 + strings.Count(strings.Join(record, ""), "\n")</code>. One line, always
+  correct — rather than a naive counter that happens to be right for this fixture. Syntax errors keep
+  using <code>csv.ParseError.StartLine</code>.</p>
+</div>
+
+<h2 class="sec">Deliberately left open</h2>
+<div class="open">
+  <b><code>serial_number</code> is an attribute, not a key</b>
+  <p>Near-unique in the supplied data, but a second source system could legitimately reuse one.</p>
+</div>
+<div class="open">
+  <b><code>asset_id</code> uniqueness is case-sensitive</b>
+  <p>The data supports it; the brief never states it.</p>
+</div>
+<div class="open">
+  <b>The permitted-parent matrix exists in two places</b>
+  <p>Go for messages, <code>CHECK</code> for enforcement. A cross-checking test is the mitigation.</p>
+</div>
+<div class="open">
+  <b>The root list is unpaginated</b>
+  <p>The first thing that gives out as the register grows, since substation count scales with total
+  assets while fan-out does not. Sibling pagination, virtualised rendering and a closure table are all
+  deliberately not built.</p>
+</div>
+<div class="open">
+  <b>Cloud hosting is phase 2, and may not happen</b>
+  <p>Cloudflare Pages + Render + Render Postgres is recorded as intent in
+  <code>docs/agents/deploy-flow.md</code>, not as a decision. §8 lists cloud deployment as out of scope
+  while §10 awards it 5%; it proceeds only once every graded row is solid. Two things exist only on
+  that path: CORS, and a build-time API base URL.</p>
+</div>
+
+<h2 class="sec">Not covered by the fixture</h2>
+<div class="open" style="border-left-color:var(--red)">
+  <b>Four decided behaviours that <code>grid_assets.csv</code> cannot test</b>
+  <p>Cascade vs direct rejection (<code>PNL-CY-D</code> fails either way), upsert on an existing
+  <code>asset_id</code> (the fixture is a first import into an empty database), Refused Import (222
+  rows against a 2,000 cap), and embedded-newline line counting (the file has none). Each needs a
+  hand-written fixture — passing on the supplied file proves nothing about any of them.</p>
+</div>
+
+<footer>
+  A summary of <code>docs/adr/*.md</code> — the markdown files remain the source of truth.
+</footer>
+
+</div>
+</body>
+</html>
