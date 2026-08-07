@@ -35,6 +35,12 @@ type rejectionResponse struct {
 	AssetID string            `json:"assetId,omitempty"`
 	Raw     map[string]string `json:"raw"`
 	Message string            `json:"message"`
+	// Kind separates a Direct Rejection from a Cascade Rejection —
+	// CONTEXT.md. It is reported per row from ticket 05 onward, where every
+	// Rejection is still Direct; ticket 06 starts producing Cascade ones and
+	// adds the separate counts the results screen shows. Exposing it now
+	// keeps that change additive.
+	Kind string `json:"kind"`
 }
 
 // importResponse is the results screen ASSIGNMENT.md §4.2 and ticket 04
@@ -198,6 +204,7 @@ func toRejectionResponses(rejections []importvalidate.Rejection) []rejectionResp
 			AssetID: rej.AssetID,
 			Raw:     rej.Raw,
 			Message: rej.Message,
+			Kind:    string(rej.Kind),
 		}
 	}
 	return out

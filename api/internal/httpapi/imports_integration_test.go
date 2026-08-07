@@ -43,6 +43,7 @@ type rejectionBody struct {
 	AssetID string            `json:"assetId"`
 	Raw     map[string]string `json:"raw"`
 	Message string            `json:"message"`
+	Kind    string            `json:"kind"`
 }
 
 // importBody mirrors httpapi's unexported importResponse.
@@ -272,13 +273,26 @@ func TestHandleImports_InvalidDate_RejectsRowQuotingValue(t *testing.T) {
 	}
 }
 
-// TestHandleImports_WholeTransactionFailsWhenOneRowViolatesASchemaConstraint
-// proves the "one transaction — either the Accepted Set lands or nothing
-// does" requirement holds even for rules ticket 04 does not check in Go
-// yet: an unknown operational_status passes required-field validation but
-// fails the database's CHECK constraint, and that must roll back the
-// otherwise-good row in the same upload too.
-func TestHandleImports_WholeTransactionFailsWhenOneRowViolatesASchemaConstraint(t *testing.T) {
+// TestHandleImports_BadRowIsRejectedInGoAndTheGoodRowStillCommits pins
+// ADR-0001's partial Import at the HTTP seam: a row breaking a §4.1 rule is
+// Rejected by the Go validator and the rest of the upload still lands.
+//
+// This test previously asserted the opposite — that an unknown
+// operational_status reached PostgreSQL, tripped assets_operational_status_check
+// and rolled the whole upload back. That was true when ticket 04 validated
+// required fields only. Ticket 05 moved the status rule into Go, so the row
+// no longer reaches the database at all, which is the intended design:
+// docs/adr/0003 makes the schema a backstop, not the primary check.
+//
+// The whole-transaction guarantee it used to cover has NOT been dropped. It
+// lives at the store seam instead, in
+// TestImport_ConstraintViolation_RollsBackTheWholeTransaction, which calls
+// store.Import directly with a row the validator would never pass. That is
+// the seam where it stays reachable: as the Go validator approaches the
+// schema's own rules, the set of rows that pass Go and fail PostgreSQL
+// shrinks toward empty by construction, so an HTTP-level test of it would
+// have to be rewritten every time a rule moved into Go.
+func TestHandleImports_BadRowIsRejectedInGoAndTheGoodRowStillCommits(t *testing.T) {
 	server, pool := testServer(t)
 
 	csv := csvHeader + "\n" +
@@ -291,22 +305,35 @@ func TestHandleImports_WholeTransactionFailsWhenOneRowViolatesASchemaConstraint(
 	}
 	body := decodeImportBody(t, resp)
 
-	if body.Committed {
-		t.Error("Committed = true, want false — the database should have refused the write")
+	if !body.Committed {
+		t.Error("Committed = false, want true — the Accepted Set should have landed")
 	}
-	if body.ImportedCount != 0 {
-		t.Errorf("ImportedCount = %d, want 0", body.ImportedCount)
+	if body.ImportedCount != 1 {
+		t.Errorf("ImportedCount = %d, want 1", body.ImportedCount)
 	}
-	if body.Message == "" {
-		t.Error("Message is empty, want an explanation of why nothing committed")
+	if body.RejectedCount != 1 {
+		t.Fatalf("RejectedCount = %d, want 1", body.RejectedCount)
 	}
 
-	var count int
-	if err := pool.QueryRow(context.Background(), "SELECT count(*) FROM assets").Scan(&count); err != nil {
-		t.Fatalf("verify rollback: %v", err)
+	rej := body.Rejections.Items[0]
+	if rej.AssetID != "SS-BAD" {
+		t.Errorf("AssetID = %q, want %q", rej.AssetID, "SS-BAD")
 	}
-	if count != 0 {
-		t.Errorf("assets table has %d rows, want 0 — SS-GOOD must not have landed either", count)
+	if !strings.Contains(rej.Message, `"BROKEN"`) {
+		t.Errorf("Message = %q, want it to quote the submitted value", rej.Message)
+	}
+	// Everything ticket 05 produces broke a rule on its own terms.
+	if rej.Kind != "direct" {
+		t.Errorf("Kind = %q, want %q", rej.Kind, "direct")
+	}
+
+	var landed string
+	if err := pool.QueryRow(context.Background(),
+		"SELECT string_agg(asset_id, ',' ORDER BY asset_id) FROM assets").Scan(&landed); err != nil {
+		t.Fatalf("verify partial import: %v", err)
+	}
+	if landed != "SS-GOOD" {
+		t.Errorf("assets contains %q, want only SS-GOOD", landed)
 	}
 }
 
