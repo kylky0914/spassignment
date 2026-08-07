@@ -1,5 +1,19 @@
 import { apiFetch } from "./client";
 
+/**
+ * Mirrors api/internal/importcsv.MaxImportRows (docs/adr/0007-upload-size-limit.md):
+ * the per-upload data-row cap the server enforces independently, returning
+ * HTTP 413 for a file over it. Go and this Vite app have no shared build
+ * step, so this number cannot be fetched from one physical source at build
+ * time — it is defined exactly once in this file and referenced everywhere
+ * else in the UI (ImportForm's stated-limit copy and its client-side
+ * refusal check, via lib/countCsvDataRows) so nothing here repeats the
+ * literal 2000. The server remains authoritative regardless: a client that
+ * skips this constant entirely is still refused by the check in
+ * api/internal/httpapi/imports.go.
+ */
+export const MAX_IMPORT_ROWS = 2000;
+
 /** One Rejection (CONTEXT.md), as api/internal/httpapi/imports.go reports it. */
 export interface Rejection {
   line: number;

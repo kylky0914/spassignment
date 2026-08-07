@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -33,6 +34,7 @@ import (
 
 	"github.com/kylky0914/spassignment/api/internal/dbtest"
 	"github.com/kylky0914/spassignment/api/internal/httpapi"
+	"github.com/kylky0914/spassignment/api/internal/importcsv"
 	"github.com/kylky0914/spassignment/api/internal/migrations"
 )
 
@@ -794,5 +796,144 @@ func TestHandleImports_SuppliedFixtureUploadedTwice_SecondUploadIsAllUnchanged(t
 	}
 	if stored != 203 {
 		t.Errorf("assets table has %d rows, want 203 — the second upload must not have inserted duplicates", stored)
+	}
+}
+
+// buildValidSubstationCSV builds a CSV with n independent, valid SUBSTATION
+// rows — no parent references, so every row passes validation on its own
+// and each is Inserted. That isolates ticket 08's row-cap behavior in the
+// tests below from any other validation rule.
+func buildValidSubstationCSV(n int) string {
+	var b strings.Builder
+	b.WriteString(csvHeader)
+	b.WriteString("\n")
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "SS-%05d,,SUBSTATION,Aurora Substation %d,IN_SERVICE,22,,,,SUB-%05d,15/2/09\n", i, i, i)
+	}
+	return b.String()
+}
+
+// TestHandleImports_OverRowCap_ReturnsRefusedImportAndWritesNothing is
+// ticket 08's core acceptance test at the HTTP seam: a file over
+// docs/adr/0007-upload-size-limit.md's 2,000-row cap is a Refused Import
+// (CONTEXT.md) — an HTTP 413 distinguishable by status alone from a 200
+// carrying a rejection list, produced before validation runs, with nothing
+// written and the imported/rejected arithmetic never evaluated for it.
+func TestHandleImports_OverRowCap_ReturnsRefusedImportAndWritesNothing(t *testing.T) {
+	server, pool := testServer(t)
+
+	csv := buildValidSubstationCSV(importcsv.MaxImportRows + 1)
+
+	resp := postCSV(t, server.URL, csv)
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusRequestEntityTooLarge)
+	}
+	body := decodeErrorBody(t, resp)
+	if body.Error.Code != "import_refused" {
+		t.Errorf("Error.Code = %q, want %q", body.Error.Code, "import_refused")
+	}
+	// The message must state both the limit and the number of rows
+	// submitted — the ticket's acceptance criterion, verbatim.
+	if !strings.Contains(body.Error.Message, fmt.Sprintf("%d", importcsv.MaxImportRows)) {
+		t.Errorf("Error.Message = %q, want it to name the %d-row limit", body.Error.Message, importcsv.MaxImportRows)
+	}
+	if !strings.Contains(body.Error.Message, fmt.Sprintf("%d", importcsv.MaxImportRows+1)) {
+		t.Errorf("Error.Message = %q, want it to name the number of rows submitted (at least %d)",
+			body.Error.Message, importcsv.MaxImportRows+1)
+	}
+
+	// A Refused Import "produces no row outcomes at all" (CONTEXT.md) —
+	// nothing was written, and this response is an error envelope, not the
+	// importResponse shape a 200 would carry.
+	var count int
+	if err := pool.QueryRow(context.Background(), "SELECT count(*) FROM assets").Scan(&count); err != nil {
+		t.Fatalf("verify nothing was written: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("assets table has %d rows, want 0 — a Refused Import must write nothing", count)
+	}
+}
+
+// TestHandleImports_ExactlyAtRowCap_IsNotRefused pins the boundary
+// docs/adr/0007-upload-size-limit.md sets explicitly: exactly 2,000 data
+// rows is allowed, not refused, and the request proceeds through the
+// normal decode/validate/store pipeline rather than being short-circuited.
+func TestHandleImports_ExactlyAtRowCap_IsNotRefused(t *testing.T) {
+	server, pool := testServer(t)
+
+	csv := buildValidSubstationCSV(importcsv.MaxImportRows)
+
+	resp := postCSV(t, server.URL, csv)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+	body := decodeImportBody(t, resp)
+	if body.TotalRows != importcsv.MaxImportRows {
+		t.Errorf("TotalRows = %d, want %d", body.TotalRows, importcsv.MaxImportRows)
+	}
+	if !body.Committed {
+		t.Fatalf("Committed = false, want true — message: %s", body.Message)
+	}
+	if body.ImportedCount != importcsv.MaxImportRows {
+		t.Errorf("ImportedCount = %d, want %d", body.ImportedCount, importcsv.MaxImportRows)
+	}
+
+	var count int
+	if err := pool.QueryRow(context.Background(), "SELECT count(*) FROM assets").Scan(&count); err != nil {
+		t.Fatalf("verify rows persisted: %v", err)
+	}
+	if count != importcsv.MaxImportRows {
+		t.Errorf("assets table has %d rows, want %d", count, importcsv.MaxImportRows)
+	}
+}
+
+// TestHandleImports_QuotedMultilineValueUnderCap_IsNotRefused proves the
+// row-cap check's quoting-safety at the real HTTP seam, over an actual
+// multipart.File rather than the in-memory io.Reader importcsv's own unit
+// tests use — including that refuseIfOverRowCap's Seek back to the start
+// leaves the stream exactly where Decode expects it, so the same
+// multi-line row decodes correctly afterward instead of being skipped or
+// duplicated.
+func TestHandleImports_QuotedMultilineValueUnderCap_IsNotRefused(t *testing.T) {
+	server, pool := testServer(t)
+
+	const totalRows = 1999
+	const multilineRow = 500
+	var b strings.Builder
+	b.WriteString(csvHeader)
+	b.WriteString("\n")
+	for i := 0; i < totalRows; i++ {
+		if i == multilineRow {
+			fmt.Fprintf(&b,
+				"SS-%05d,,SUBSTATION,\"Aurora\nSubstation\nAcross\nSeveral\nLines\",IN_SERVICE,22,,,,SUB-%05d,15/2/09\n",
+				i, i)
+			continue
+		}
+		fmt.Fprintf(&b, "SS-%05d,,SUBSTATION,Aurora %d,IN_SERVICE,22,,,,SUB-%05d,15/2/09\n", i, i, i)
+	}
+
+	resp := postCSV(t, server.URL, b.String())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want %d — a naive \\n-based row count would wrongly refuse this legal file",
+			resp.StatusCode, http.StatusOK)
+	}
+	body := decodeImportBody(t, resp)
+	if body.TotalRows != totalRows {
+		t.Errorf("TotalRows = %d, want %d", body.TotalRows, totalRows)
+	}
+	if !body.Committed {
+		t.Fatalf("Committed = false, want true — message: %s", body.Message)
+	}
+	if body.ImportedCount != totalRows {
+		t.Errorf("ImportedCount = %d, want %d", body.ImportedCount, totalRows)
+	}
+
+	var name string
+	if err := pool.QueryRow(context.Background(),
+		"SELECT asset_name FROM assets WHERE asset_id = 'SS-00500'").Scan(&name); err != nil {
+		t.Fatalf("query SS-00500: %v", err)
+	}
+	if name != "Aurora\nSubstation\nAcross\nSeveral\nLines" {
+		t.Errorf("asset_name = %q, want the multi-line value decoded intact", name)
 	}
 }

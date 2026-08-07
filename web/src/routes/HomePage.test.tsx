@@ -126,6 +126,45 @@ describe("HomePage import workflow", () => {
     renderWithProviders(<HomePage />);
     await selectAndSubmit(user, csvFile());
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(/wrong header row/i);
+    // The envelope's message is shown cleanly, not the raw JSON body.
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/wrong header row/i);
+    expect(alert).not.toHaveTextContent(/\{"error"/);
+  });
+
+  // ticket 08: a Refused Import (CONTEXT.md, docs/adr/0007-upload-size-limit.md)
+  // is what the server returns when a client's own row-count check is
+  // skipped (or missing entirely) — this proves the *server's* 413 renders
+  // distinctly, independent of ImportForm.test.tsx's client-side coverage.
+  it("shows a Refused Import distinctly from an ordinary upload error, and never renders a results screen", async () => {
+    server.use(
+      http.post("/api/imports", () =>
+        HttpResponse.json(
+          {
+            error: {
+              code: "import_refused",
+              message:
+                "an Import may contain at most 2000 data rows; this file has at least 2001, " +
+                "so it was refused before any row was read for validation",
+            },
+          },
+          { status: 413 },
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderWithProviders(<HomePage />);
+    await selectAndSubmit(user, csvFile());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/import refused/i);
+    expect(alert).toHaveTextContent(/2000/);
+    expect(alert).toHaveTextContent(/2001/);
+
+    // Not a results screen with zero rows — a Refused Import produced no
+    // row outcomes at all, so ImportResults must not be on the page.
+    expect(screen.queryByText("Import results")).not.toBeInTheDocument();
+    expect(screen.queryByRole("definition")).not.toBeInTheDocument();
   });
 });

@@ -36,6 +36,18 @@ const suiteLockKey int64 = 8_155_301_022
 
 var acquireSuiteLock sync.Once
 
+// suiteLockConn holds the connection owning the advisory lock for the life
+// of the test binary.
+//
+// This package-level reference is load-bearing, not tidiness. A connection
+// held only by a local variable becomes unreachable once lockSuite returns,
+// and the runtime finalizer on the underlying socket can then close it —
+// which ends the PostgreSQL session, which releases the session-scoped
+// advisory lock, which lets another package in mid-test. That failed about
+// one run in three: exactly the flake the lock was added to remove, with
+// the same symptoms, so it looked like the lock had never worked at all.
+var suiteLockConn *pgx.Conn
+
 // Pool returns a connection pool to the integration test database and
 // registers its cleanup with t. Skips the test if TEST_DATABASE_URL is unset.
 //
@@ -99,5 +111,6 @@ func lockSuite(t *testing.T, databaseURL string) {
 			"SELECT pg_advisory_lock($1)", suiteLockKey); err != nil {
 			t.Fatalf("dbtest: acquire suite lock: %v", err)
 		}
+		suiteLockConn = conn
 	})
 }

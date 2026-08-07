@@ -23,5 +23,12 @@ func NewRouter(pool *pgxpool.Pool) http.Handler {
 	// then one node's children on expansion.
 	mux.HandleFunc("GET /api/assets/roots", handleAssetRoots(pool))
 	mux.HandleFunc("GET /api/assets/{id}/children", handleAssetChildren(pool))
+	// Details panel (ticket 10): one Asset's full detail plus descendant
+	// counts. Registered after the two more specific patterns above —
+	// net/http's ServeMux prefers the literal "roots" segment and the
+	// longer "{id}/children" pattern over this bare wildcard for any
+	// request either of them would also match, so there is no ambiguity
+	// despite all three sharing the /api/assets/ prefix.
+	mux.HandleFunc("GET /api/assets/{id}", handleAssetDetail(pool))
 	return withPanicRecovery(withRequestLogging(mux))
 }

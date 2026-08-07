@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
@@ -25,8 +26,14 @@ const uploadFormField = "file"
 // maxUploadMemory bounds how much of the multipart request ParseMultipartForm
 // holds in memory before spilling to a temp file. This is a parsing
 // parameter, not a business rule — the 2,000-row Refused Import cap
-// (ADR-0007) is a ticket 08 concern and is not enforced here.
+// (ADR-0007) is enforced separately, by refuseIfOverRowCap, using
+// importcsv.CountDataRows against the file ParseMultipartForm hands back.
 const maxUploadMemory = 10 << 20 // 10MB
+
+// codeRefusedImport is the machine-readable error code for a Refused
+// Import (CONTEXT.md): an upload declined whole, before validation runs,
+// because it carries more than importcsv.MaxImportRows data rows.
+const codeRefusedImport = "import_refused"
 
 // rejectionResponse is one Rejection (CONTEXT.md) as the API reports it:
 // original CSV line, asset_id where one exists, the raw row as submitted,
@@ -166,6 +173,15 @@ func handleImports(pool *pgxpool.Pool) http.HandlerFunc {
 		}
 		defer file.Close()
 
+		// ADR-0007: a file over the row cap is a Refused Import — declined
+		// whole, before anything is parsed for meaning, with no row
+		// outcomes produced at all. This runs before Decode on purpose, so
+		// an oversized file is never handed to the decode/validate
+		// pipeline in the first place.
+		if refuseIfOverRowCap(w, logger, file) {
+			return
+		}
+
 		records, err := importcsv.Decode(file)
 		if err != nil {
 			status, code, message := classifyDecodeError(err)
@@ -232,6 +248,39 @@ func uploadedFile(r *http.Request) (multipart.File, error) {
 		return nil, fmt.Errorf("no CSV file found in form field %q: %w", uploadFormField, err)
 	}
 	return file, nil
+}
+
+// refuseIfOverRowCap enforces ADR-0007's cap independently of the browser:
+// a client that skips its own check is still refused here. It counts data
+// rows with importcsv.CountDataRows, which stops reading the moment the
+// file is known to exceed the cap — see that function's doc comment for why
+// that matters for a very large upload — and, if the file is within the
+// cap, rewinds file so the caller's later Decode(file) sees the whole
+// stream from the start.
+//
+// It writes a 413 response and returns true if the Import was refused, so
+// the caller can `if refuseIfOverRowCap(...) { return }` and do nothing
+// else — no row is parsed for meaning and nothing is written, per
+// ADR-0007's "before validation runs" requirement.
+func refuseIfOverRowCap(w http.ResponseWriter, logger *slog.Logger, file multipart.File) bool {
+	count, exceeded := importcsv.CountDataRows(file, importcsv.MaxImportRows)
+	if exceeded {
+		logger.Warn("import: refused — over the row cap",
+			"limit", importcsv.MaxImportRows, "rows_found_at_least", count)
+		writeError(w, http.StatusRequestEntityTooLarge, codeRefusedImport, fmt.Sprintf(
+			"an Import may contain at most %d data rows; this file has at least %d, "+
+				"so it was refused before any row was read for validation",
+			importcsv.MaxImportRows, count,
+		))
+		return true
+	}
+
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		logger.Error("import: rewind uploaded file after row count", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not read the uploaded file")
+		return true
+	}
+	return false
 }
 
 // classifyDecodeError turns a decode-time error into an HTTP status, a

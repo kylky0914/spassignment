@@ -24,11 +24,14 @@ const ASSET_TYPE_LABELS: Record<string, string> = {
   SWITCHBOARD_PANEL: "Panel",
 };
 
-function formatAssetType(assetType: string): string {
+// Exported so the details panel (ticket 10, AssetDetailPanel.tsx) can label
+// its immediate-children groups and descendant-count rows the same way the
+// tree labels a row — one label map, not two that could drift.
+export function formatAssetType(assetType: string): string {
   return ASSET_TYPE_LABELS[assetType] ?? assetType;
 }
 
-function formatOperationalStatus(status: string): string {
+export function formatOperationalStatus(status: string): string {
   return status.replaceAll("_", " ").toLowerCase();
 }
 

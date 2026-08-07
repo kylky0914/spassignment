@@ -1,16 +1,22 @@
 // assets.go holds the read-only queries backing the lazy tree explorer
-// (ticket 09, docs/adr/0006-lazy-tree-loading.md): the root Substations and
-// one node's immediate children. Both share the same hasChildren shape —
-// see hasChildrenExpr's doc comment for why it is an EXISTS subquery rather
-// than a LEFT JOIN onto a grouped subquery.
+// (ticket 09, docs/adr/0006-lazy-tree-loading.md) and the details panel
+// (ticket 10): the root Substations, one node's immediate children, and
+// one Asset's full detail plus its descendant counts. The tree queries
+// share the same hasChildren shape — see hasChildrenExpr's doc comment for
+// why it is an EXISTS subquery rather than a LEFT JOIN onto a grouped
+// subquery.
 package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/kylky0914/spassignment/api/internal/domain"
 )
 
 // AssetNode is one node of the substation/equipment hierarchy as the lazy
@@ -126,4 +132,170 @@ func scanAssetNodes(rows pgx.Rows) ([]AssetNode, error) {
 		return nil, fmt.Errorf("store: read asset nodes: %w", err)
 	}
 	return nodes, nil
+}
+
+// AssetDetail is the full Asset (CONTEXT.md) — every Attribute Field the
+// tree's AssetNode omits, plus DescendantCounts. GET /api/assets/{id}
+// (ticket 10) is the only caller; the tree explorer stays on AssetNode's
+// slimmer shape because it never needs these fields for every visible row.
+type AssetDetail struct {
+	AssetID           string
+	AssetType         string
+	AssetName         string
+	OperationalStatus string
+	// ParentAssetID is nil for a Substation (CONTEXT.md: "the only Asset
+	// Type with no parent") and set for everything else.
+	ParentAssetID *string
+
+	VoltageKV        *float64
+	RatingKVA        *float64
+	Manufacturer     *string
+	Model            *string
+	SerialNumber     *string
+	CommissionedDate *time.Time
+
+	// DescendantCounts counts every descendant beneath this Asset — not
+	// only its immediate children — broken down by Asset Type. Computed
+	// per request by a WITH RECURSIVE CTE scoped to this Asset's subtree
+	// (docs/adr/0005-adjacency-list-for-the-hierarchy.md), not maintained
+	// on write. Every non-Substation Asset Type is always a key, zeros
+	// included (see nonSubstationAssetTypes) — a leaf panel reports the
+	// same four keys a substation does, all zero. SUBSTATION is never a
+	// key: see descendantCounts' doc comment for why that is structural,
+	// not merely filtered.
+	DescendantCounts map[string]int
+}
+
+// nonSubstationAssetTypes returns the four Asset Types a descendant count
+// can ever report, in domain.AssetTypes() order. Sourced from that table
+// rather than a second hardcoded list, so the two cannot drift — the same
+// anti-drift reasoning ADR-0003 applies to the Permitted Parent table.
+// Every caller of descendantCounts seeds its result map from this list, so
+// a subtree with zero panels still reports SWITCHBOARD_PANEL: 0 instead of
+// omitting the key — the frontend must not have to hardcode the type list
+// to render a missing one.
+func nonSubstationAssetTypes() []string {
+	all := domain.AssetTypes()
+	out := make([]string, 0, len(all)-1)
+	for _, t := range all {
+		if t == domain.AssetTypeSubstation {
+			continue
+		}
+		out = append(out, string(t))
+	}
+	return out
+}
+
+// Detail returns the full Asset identified by assetID, plus counts of
+// every descendant beneath it broken down by Asset Type — ticket 10.
+// Returns *AssetNotFoundError if assetID does not exist, mirroring
+// Children, so httpapi can return 404 rather than a response with an empty
+// or zeroed body that would look like a real, empty Asset.
+func Detail(ctx context.Context, pool *pgxpool.Pool, assetID string) (AssetDetail, error) {
+	var detail AssetDetail
+	err := pool.QueryRow(ctx, `
+		SELECT asset_id, asset_type, asset_name, operational_status, parent_asset_id,
+		       voltage_kv, rating_kva, manufacturer, model, serial_number, commissioned_date
+		FROM assets
+		WHERE asset_id = $1
+	`, assetID).Scan(
+		&detail.AssetID, &detail.AssetType, &detail.AssetName, &detail.OperationalStatus, &detail.ParentAssetID,
+		&detail.VoltageKV, &detail.RatingKVA, &detail.Manufacturer, &detail.Model, &detail.SerialNumber, &detail.CommissionedDate,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return AssetDetail{}, &AssetNotFoundError{AssetID: assetID}
+		}
+		return AssetDetail{}, fmt.Errorf("store: query asset %q: %w", assetID, err)
+	}
+
+	counts, err := descendantCounts(ctx, pool, assetID)
+	if err != nil {
+		return AssetDetail{}, fmt.Errorf("store: count descendants of %q: %w", assetID, err)
+	}
+	detail.DescendantCounts = counts
+
+	return detail, nil
+}
+
+// descendantCounts computes, for every Asset Type, how many of assetID's
+// descendants — at any depth, not only immediate children — have that
+// type. It returns for every Asset, not only Substations: a switchboard
+// reports its panels, a panel reports zeros, and the API does not branch
+// on asset_type to decide whether counting applies.
+//
+// The query is a single WITH RECURSIVE CTE anchored on assetID and walked
+// outward through parent_asset_id, so its cost is bounded by this Asset's
+// fan-out (docs/adr/0006-lazy-tree-loading.md's argument applied to this
+// endpoint) rather than by the size of the whole assets table — the
+// opposite of `SELECT count(*) ... WHERE parent_asset_id = $1`, which
+// would only see immediate children and is exactly the shape ADR-0005
+// warns a closure table would otherwise exist to avoid computing this way.
+//
+// No CYCLE clause: PostgreSQL 16 supports WITH RECURSIVE ... CYCLE, but it
+// is not used here. ASSIGNMENT.md §3's Permitted Parent table is strictly
+// levelled (SUBSTATION → {TRANSFORMER, LV_BOARD, SWITCHBOARD} →
+// SWITCHBOARD_PANEL, per docs/adr/0005), and the schema enforces it: the
+// assets_permitted_parent_check CHECK ties parent_type to a fixed literal
+// per asset_type, and the deferrable composite foreign key requires that
+// parent to already exist as a real row of that exact type. A cycle would
+// require some Asset to be its own descendant, which would require a
+// child's level to be less than or equal to its parent's — impossible
+// under a CHECK that only ever permits level+1. The schema makes a cycle
+// unrepresentable, the same guarantee ADR-0005 already leans on to rule
+// out a closure table; adding CYCLE here would pay a bookkeeping cost
+// (tracking a visited-path array) against a failure mode this data cannot
+// reach.
+//
+// SUBSTATION never appears in the result for the same structural reason:
+// CONTEXT.md defines Substation as "the only Asset Type with no parent",
+// so no row can have parent_type = 'SUBSTATION' pointing at a Substation
+// child — a Substation can never be anyone's descendant. The seeded result
+// map only has keys for nonSubstationAssetTypes(), so even a defensively
+// unexpected asset_type value from the query is dropped rather than
+// silently added as a new key.
+func descendantCounts(ctx context.Context, pool *pgxpool.Pool, assetID string) (map[string]int, error) {
+	counts := make(map[string]int)
+	for _, t := range nonSubstationAssetTypes() {
+		counts[t] = 0
+	}
+
+	rows, err := pool.Query(ctx, `
+		WITH RECURSIVE descendants AS (
+			SELECT asset_id, asset_type
+			FROM assets
+			WHERE parent_asset_id = $1
+
+			UNION ALL
+
+			SELECT child.asset_id, child.asset_type
+			FROM assets AS child
+			JOIN descendants AS d ON child.parent_asset_id = d.asset_id
+		)
+		SELECT asset_type, count(*)
+		FROM descendants
+		GROUP BY asset_type
+	`, assetID)
+	if err != nil {
+		return nil, fmt.Errorf("store: query descendant counts of %q: %w", assetID, err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var assetType string
+		var n int
+		if err := rows.Scan(&assetType, &n); err != nil {
+			return nil, fmt.Errorf("store: scan descendant count: %w", err)
+		}
+		// Only ever overwrites a key the map was seeded with — see the
+		// SUBSTATION note above.
+		if _, known := counts[assetType]; known {
+			counts[assetType] = n
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: read descendant counts: %w", err)
+	}
+
+	return counts, nil
 }

@@ -26,10 +26,33 @@ import { AssetTreeNode } from "./AssetTreeNode";
  * visible node really is in the DOM, in visual order, so DOM order and
  * tree order are the same thing.
  */
-export function AssetTree() {
+export interface AssetTreeProps {
+  /**
+   * Lifts selection to a parent that needs to react to it — the details
+   * panel (ticket 10) renders whichever Asset is selected here.
+   *
+   * Optional, and the tree keeps its own state when omitted, because
+   * selection is only ever set from inside the tree: a caller supplying
+   * `onSelectAsset` still does not have to own the value. That keeps the
+   * tree usable on its own, which is how ticket 09's tests render it, and
+   * avoids every caller having to hold state it does not otherwise care
+   * about.
+   */
+  onSelectAsset?: (assetId: string) => void;
+}
+
+export function AssetTree({ onSelectAsset }: AssetTreeProps = {}) {
   const rootsQuery = useAssetRoots();
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  // Selection is tracked here and mirrored outward, rather than being owned
+  // by the caller. aria-selected and the highlight are the tree's own
+  // business; the panel is a second reader of the same fact.
+  function selectAsset(assetId: string) {
+    setSelectedId(assetId);
+    onSelectAsset?.(assetId);
+  }
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const treeRef = useRef<HTMLUListElement>(null);
 
@@ -120,7 +143,7 @@ export function AssetTree() {
       case "Enter":
       case " ":
         event.preventDefault();
-        setSelectedId(assetId);
+        selectAsset(assetId);
         break;
 
       default:
@@ -168,7 +191,7 @@ export function AssetTree() {
           selectedId={selectedId}
           focusedId={focusedId}
           onToggleExpand={toggleExpand}
-          onSelect={setSelectedId}
+          onSelect={selectAsset}
           onFocusNode={setFocusedId}
         />
       ))}
