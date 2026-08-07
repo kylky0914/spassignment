@@ -4,14 +4,20 @@
 // never shadows the standard library package.
 package httpapi
 
-import "net/http"
+import (
+	"net/http"
 
-// NewRouter builds the API's top-level handler. db backs the health check
-// today and, from ticket 02 onward, the domain queries — it must be a live
-// *pgxpool.Pool (or anything satisfying pinger) so the health check reflects
-// real connectivity.
-func NewRouter(db pinger) http.Handler {
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// NewRouter builds the API's top-level handler. pool backs the health
+// check and, from ticket 04 onward, the Store module — a live
+// *pgxpool.Pool so the health check reflects real connectivity and imports
+// can open real transactions. Every route is wrapped in request logging
+// and panic recovery, per ticket 04's logging decision.
+func NewRouter(pool *pgxpool.Pool) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", handleHealth(db))
-	return mux
+	mux.HandleFunc("GET /api/health", handleHealth(pool))
+	mux.HandleFunc("POST /api/imports", handleImports(pool))
+	return withPanicRecovery(withRequestLogging(mux))
 }

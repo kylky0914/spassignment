@@ -1,0 +1,214 @@
+package httpapi
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"mime/multipart"
+	"net/http"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/kylky0914/spassignment/api/internal/importcsv"
+	"github.com/kylky0914/spassignment/api/internal/importvalidate"
+	"github.com/kylky0914/spassignment/api/internal/store"
+)
+
+// uploadFormField is the multipart form field name the frontend's upload
+// form and this handler agree on.
+const uploadFormField = "file"
+
+// maxUploadMemory bounds how much of the multipart request ParseMultipartForm
+// holds in memory before spilling to a temp file. This is a parsing
+// parameter, not a business rule — the 2,000-row Refused Import cap
+// (ADR-0007) is a ticket 08 concern and is not enforced here.
+const maxUploadMemory = 10 << 20 // 10MB
+
+// rejectionResponse is one Rejection (CONTEXT.md) as the API reports it:
+// original CSV line, asset_id where one exists, the raw row as submitted,
+// and a human-readable message.
+type rejectionResponse struct {
+	Line    int               `json:"line"`
+	AssetID string            `json:"assetId,omitempty"`
+	Raw     map[string]string `json:"raw"`
+	Message string            `json:"message"`
+}
+
+// importResponse is the results screen ASSIGNMENT.md §4.2 and ticket 04
+// ask for: total rows, Imported rows, Rejected rows, and an explicit
+// statement of whether data was committed.
+type importResponse struct {
+	ImportID      string                           `json:"importId"`
+	TotalRows     int                              `json:"totalRows"`
+	ImportedCount int                              `json:"importedCount"`
+	RejectedCount int                              `json:"rejectedCount"`
+	Committed     bool                             `json:"committed"`
+	Message       string                           `json:"message,omitempty"`
+	Rejections    itemsEnvelope[rejectionResponse] `json:"rejections"`
+}
+
+// handleImports serves POST /api/imports: a multipart CSV upload that
+// decodes, validates and writes the Accepted Set, all inside one
+// transaction. See ticket 04's module-boundary decision — this handler
+// holds no domain logic of its own; it only orchestrates importcsv,
+// importvalidate and store, and turns their results into an HTTP response.
+func handleImports(pool *pgxpool.Pool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		importID := newImportID()
+		// A child logger carrying the import identifier tags every line
+		// this Import produces, so a load can be reconstructed from the
+		// log alone — ticket 04's logging decision.
+		logger := slog.With("import_id", importID)
+
+		file, err := uploadedFile(r)
+		if err != nil {
+			logger.Warn("import: no file in request", "error", err)
+			writeError(w, http.StatusBadRequest, "missing_file", err.Error())
+			return
+		}
+		defer file.Close()
+
+		records, err := importcsv.Decode(file)
+		if err != nil {
+			status, code, message := classifyDecodeError(err)
+			logger.Warn("import: csv decode failed", "error", err)
+			writeError(w, status, code, message)
+			return
+		}
+
+		accepted, rejections := importvalidate.Validate(records)
+		for _, rej := range rejections {
+			logger.Info("import: row rejected",
+				"line", rej.Line, "asset_id", rej.AssetID, "message", rej.Message)
+		}
+
+		result, err := store.Import(r.Context(), pool, toAssetWrites(accepted))
+		if err != nil {
+			respondImportNotCommitted(w, logger, importID, len(records), rejections, err)
+			return
+		}
+
+		logger.Info("import: committed",
+			"total_rows", len(records), "imported", result.ImportedCount, "rejected", len(rejections))
+		writeJSON(w, http.StatusOK, importResponse{
+			ImportID:      importID,
+			TotalRows:     len(records),
+			ImportedCount: result.ImportedCount,
+			RejectedCount: len(rejections),
+			Committed:     result.Committed,
+			Rejections:    itemsEnvelope[rejectionResponse]{Items: toRejectionResponses(rejections)},
+		})
+	}
+}
+
+// uploadedFile extracts the uploaded CSV from the multipart request.
+func uploadedFile(r *http.Request) (multipart.File, error) {
+	if err := r.ParseMultipartForm(maxUploadMemory); err != nil {
+		return nil, fmt.Errorf("the request is not a valid multipart upload: %w", err)
+	}
+	file, _, err := r.FormFile(uploadFormField)
+	if err != nil {
+		return nil, fmt.Errorf("no CSV file found in form field %q: %w", uploadFormField, err)
+	}
+	return file, nil
+}
+
+// classifyDecodeError turns a decode-time error into an HTTP status, a
+// machine-readable code, and a human-readable message. A missing or wrong
+// header is reported as one clear message rather than as hundreds of
+// confusing per-row errors; a CSV syntax error carries the line number the
+// parser itself reported.
+func classifyDecodeError(err error) (status int, code string, message string) {
+	var headerErr *importcsv.HeaderError
+	if errors.As(err, &headerErr) {
+		return http.StatusBadRequest, "invalid_header", headerErr.Error()
+	}
+	return http.StatusBadRequest, "invalid_csv", fmt.Sprintf("the file is not valid CSV: %s", err.Error())
+}
+
+// respondImportNotCommitted handles a Store.Import failure. A
+// *pgconn.PgError means the database itself refused a row that Go's
+// deliberately minimal ticket-04 validation let through (an unknown
+// asset_type, a duplicate asset_id colliding within one INSERT, a parent
+// that never resolves, …) — see the ticket's scoping note. That is a
+// legitimate, informative outcome of this Import, not a server fault, so
+// it is reported through the same results-screen shape with committed:
+// false, not the error envelope. Anything else (a lost connection, a
+// context cancellation, …) is a genuine infrastructure failure and gets the
+// 500 error envelope instead.
+func respondImportNotCommitted(
+	w http.ResponseWriter,
+	logger *slog.Logger,
+	importID string,
+	totalRows int,
+	rejections []importvalidate.Rejection,
+	err error,
+) {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		logger.Warn("import: transaction did not commit",
+			"reason", pgErr.Message, "constraint", pgErr.ConstraintName)
+		writeJSON(w, http.StatusOK, importResponse{
+			ImportID:      importID,
+			TotalRows:     totalRows,
+			ImportedCount: 0,
+			RejectedCount: len(rejections),
+			Committed:     false,
+			Message: fmt.Sprintf(
+				"the accepted rows were not committed: the database rejected the write (%s)",
+				pgErr.Message,
+			),
+			Rejections: itemsEnvelope[rejectionResponse]{Items: toRejectionResponses(rejections)},
+		})
+		return
+	}
+
+	logger.Error("import: failed", "error", err)
+	writeError(w, http.StatusInternalServerError, "import_failed", "the import could not be completed")
+}
+
+func toAssetWrites(rows []importvalidate.AcceptedRow) []store.AssetWrite {
+	writes := make([]store.AssetWrite, len(rows))
+	for i, row := range rows {
+		writes[i] = store.AssetWrite{
+			AssetID:           row.AssetID,
+			ParentAssetID:     row.ParentAssetID,
+			AssetType:         row.AssetType,
+			AssetName:         row.AssetName,
+			OperationalStatus: row.OperationalStatus,
+			VoltageKV:         row.VoltageKV,
+			RatingKVA:         row.RatingKVA,
+			Manufacturer:      row.Manufacturer,
+			Model:             row.Model,
+			SerialNumber:      row.SerialNumber,
+			CommissionedDate:  row.CommissionedDate,
+		}
+	}
+	return writes
+}
+
+func toRejectionResponses(rejections []importvalidate.Rejection) []rejectionResponse {
+	out := make([]rejectionResponse, len(rejections))
+	for i, rej := range rejections {
+		out[i] = rejectionResponse{
+			Line:    rej.Line,
+			AssetID: rej.AssetID,
+			Raw:     rej.Raw,
+			Message: rej.Message,
+		}
+	}
+	return out
+}
+
+// newImportID generates the identifier that ties every log line produced
+// by one Import together, and is returned to the caller in the response so
+// a support conversation can reference it. Not a UUID — a demo-scale
+// random identifier is sufficient and avoids a new dependency.
+func newImportID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "imp_" + hex.EncodeToString(b[:])
+}

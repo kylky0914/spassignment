@@ -32,6 +32,11 @@ func main() {
 }
 
 func run() error {
+	// Structured JSON logging, established once here so every log line —
+	// health checks, request logging, an Import's child logger — comes
+	// out the same shape. Per ticket 04.
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
