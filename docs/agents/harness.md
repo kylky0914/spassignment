@@ -52,17 +52,33 @@ define process.**
 | `react-patterns` | React 18/19 hooks discipline, Suspense, error boundaries |
 | `react-testing` | React Testing Library, Vitest/Jest, MSW |
 | `frontend-patterns` | React state management, performance, UI |
+| `frontend-design-direction` | Visual judgment — hierarchy, typography, palette, motion, and what not to do |
 | `postgres-patterns` | schema design, indexing, query optimization |
 | `database-migrations` | schema/data migrations, rollbacks |
 | `api-design` | REST resource naming, status codes, errors, pagination |
 | `coding-standards` | naming, readability, immutability |
 
-These are third-party content extracted from the [`ecc-universal`](https://www.npmjs.com/package/ecc-universal)
-package, not authored for this project.
+These are third-party content, not authored for this project. The first nine were extracted from the
+[`ecc-universal`](https://www.npmjs.com/package/ecc-universal) package.
+`frontend-design-direction` came later and by a different route — it carries `origin: community` and
+its own header records it as an ECC salvage of a stale community PR, so it is ECC content but not
+part of that same extraction.
 
-`.claude/skills/` holds these nine and nothing else. Unlike the process skills, **ECC ships no
+`.claude/skills/` holds these ten and nothing else. Unlike the process skills, **ECC ships no
 plugin**, so vendoring is the only way they travel with the clone — that is why they stay in-repo
 while the mattpocock set does not.
+
+`frontend-design-direction` earns its place by pointing *away* from decoration. §8 puts pixel-perfect
+visual design out of scope and §4.3 ranks aesthetics **last**, behind correctness and readability, so
+the value here is its restraint — "a SaaS operations tool should usually be dense, quiet, and
+scannable", plus an anti-pattern list naming the generated-looking defaults to avoid (purple
+gradients, cards inside cards, oversized hero text, marketing sections hiding the actual workflow).
+Use it for layout and hierarchy judgment on the asset explorer, **not** as licence to spend time on
+polish the brief has explicitly deprioritised.
+
+The canonical Anthropic `frontend-design` skill is deliberately **not** vendored. It is the fuller
+treatment and available from `anthropics/skills` if wanted; this one is a single 8 KB file, which is
+the right weight for a UI the brief asks to be functional rather than beautiful.
 
 `backend-patterns` was deliberately **removed**: it is Node/Express/Next.js-oriented and its advice
 does not transfer to a Go backend. Use `golang-patterns` + `api-design` for backend work.
