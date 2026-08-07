@@ -18,9 +18,20 @@ export const handlers = [
       importId: "imp_test0000000000",
       totalRows: 0,
       importedCount: 0,
+      insertedCount: 0,
+      updatedCount: 0,
+      unchangedCount: 0,
       rejectedCount: 0,
+      directRejectedCount: 0,
+      cascadeRejectedCount: 0,
       committed: true,
       rejections: { items: [] },
     }),
   ),
+  // Empty-tree defaults for the lazy explorer (ticket 09,
+  // api/internal/httpapi/assets.go). Individual tests override with
+  // server.use(...) for anything with actual nodes — see
+  // src/components/AssetTree.test.tsx.
+  http.get("/api/assets/roots", () => HttpResponse.json({ items: [] })),
+  http.get("/api/assets/:id/children", () => HttpResponse.json({ items: [] })),
 ];

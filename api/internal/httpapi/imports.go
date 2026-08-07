@@ -51,7 +51,16 @@ type importResponse struct {
 	ImportID      string `json:"importId"`
 	TotalRows     int    `json:"totalRows"`
 	ImportedCount int    `json:"importedCount"`
-	RejectedCount int    `json:"rejectedCount"`
+	// InsertedCount, UpdatedCount and UnchangedCount split ImportedCount
+	// into CONTEXT.md's three Import outcomes for an Accepted row —
+	// insertedCount + updatedCount + unchangedCount == importedCount is
+	// ADR-0001's other invariant, alongside total = imported + rejected.
+	InsertedCount int `json:"insertedCount"`
+	UpdatedCount  int `json:"updatedCount"`
+	// UnchangedCount is what tells a re-uploaded, byte-identical file apart
+	// from hundreds of phantom updates — ADR-0001's whole point.
+	UnchangedCount int `json:"unchangedCount"`
+	RejectedCount  int `json:"rejectedCount"`
 	// DirectRejectedCount and CascadeRejectedCount split RejectedCount into
 	// problems the user must fix and symptoms that clear on their own once
 	// an ancestor is fixed — CONTEXT.md. The distinction is the difference
@@ -74,6 +83,47 @@ func countRejectionKinds(rejections []importvalidate.Rejection) (direct, cascade
 		direct++
 	}
 	return direct, cascade
+}
+
+// countOutcomes splits the Accepted Set into Inserted, Updated and
+// Unchanged counts — CONTEXT.md's Import outcomes. imported =
+// inserted + updated + unchanged is the other half of ADR-0001's
+// total = imported + rejected invariant.
+func countOutcomes(accepted []importvalidate.AcceptedRow) (inserted, updated, unchanged int) {
+	for _, row := range accepted {
+		switch row.Outcome {
+		case importvalidate.Inserted:
+			inserted++
+		case importvalidate.Updated:
+			updated++
+		case importvalidate.Unchanged:
+			unchanged++
+		}
+	}
+	return inserted, updated, unchanged
+}
+
+// toValidateStoredAssets converts store's StoredAsset into
+// importvalidate's own — the same shape, but a separate type per module
+// (ticket 04's module-boundary decision), exactly as toAssetWrites converts
+// the other direction.
+func toValidateStoredAssets(stored map[string]store.StoredAsset) map[string]importvalidate.StoredAsset {
+	out := make(map[string]importvalidate.StoredAsset, len(stored))
+	for assetID, asset := range stored {
+		out[assetID] = importvalidate.StoredAsset{
+			AssetType:         asset.AssetType,
+			ParentAssetID:     asset.ParentAssetID,
+			AssetName:         asset.AssetName,
+			OperationalStatus: asset.OperationalStatus,
+			VoltageKV:         asset.VoltageKV,
+			RatingKVA:         asset.RatingKVA,
+			Manufacturer:      asset.Manufacturer,
+			Model:             asset.Model,
+			SerialNumber:      asset.SerialNumber,
+			CommissionedDate:  asset.CommissionedDate,
+		}
+	}
+	return out
 }
 
 // referencedAssetIDs collects every asset_id and parent_asset_id in the
@@ -127,20 +177,24 @@ func handleImports(pool *pgxpool.Pool) http.HandlerFunc {
 		// A parent already stored satisfies the parent rule for a row whose
 		// parent is absent from this file, per ADR-0002 — so validation has
 		// to be told what is already there before it can judge anything.
-		storedTypes, err := store.StoredTypes(r.Context(), pool, referencedAssetIDs(records))
+		// The same read also drives ADR-0001's Structural Field check and
+		// Inserted/Updated/Unchanged classification, hence the fuller
+		// StoredAsset rather than just an Asset Type.
+		storedAssets, err := store.StoredAssets(r.Context(), pool, referencedAssetIDs(records))
 		if err != nil {
-			logger.Error("import: reading stored asset types failed", "error", err)
+			logger.Error("import: reading stored assets failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal_error",
 				"could not read existing Assets to validate this Import against")
 			return
 		}
 
-		accepted, rejections := importvalidate.Validate(records, storedTypes)
+		accepted, rejections := importvalidate.Validate(records, toValidateStoredAssets(storedAssets))
 		for _, rej := range rejections {
 			logger.Info("import: row rejected",
 				"line", rej.Line, "asset_id", rej.AssetID, "kind", string(rej.Kind), "message", rej.Message)
 		}
 		directCount, cascadeCount := countRejectionKinds(rejections)
+		insertedCount, updatedCount, unchangedCount := countOutcomes(accepted)
 
 		result, err := store.Import(r.Context(), pool, toAssetWrites(accepted))
 		if err != nil {
@@ -150,11 +204,15 @@ func handleImports(pool *pgxpool.Pool) http.HandlerFunc {
 
 		logger.Info("import: committed",
 			"total_rows", len(records), "imported", result.ImportedCount,
+			"inserted", insertedCount, "updated", updatedCount, "unchanged", unchangedCount,
 			"rejected", len(rejections), "direct", directCount, "cascade", cascadeCount)
 		writeJSON(w, http.StatusOK, importResponse{
 			ImportID:             importID,
 			TotalRows:            len(records),
 			ImportedCount:        result.ImportedCount,
+			InsertedCount:        insertedCount,
+			UpdatedCount:         updatedCount,
+			UnchangedCount:       unchangedCount,
 			RejectedCount:        len(rejections),
 			DirectRejectedCount:  directCount,
 			CascadeRejectedCount: cascadeCount,

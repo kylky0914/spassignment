@@ -6,6 +6,8 @@ export interface Rejection {
   assetId?: string;
   raw: Record<string, string>;
   message: string;
+  /** Direct broke a rule on its own terms; Cascade only because an ancestor was Rejected. */
+  kind: "direct" | "cascade";
 }
 
 /** The results screen ASSIGNMENT.md §4.2 asks for. */
@@ -13,7 +15,14 @@ export interface ImportResult {
   importId: string;
   totalRows: number;
   importedCount: number;
+  /** CONTEXT.md's three Import outcomes — inserted + updated + unchanged === importedCount. */
+  insertedCount: number;
+  updatedCount: number;
+  unchangedCount: number;
   rejectedCount: number;
+  /** direct + cascade === rejectedCount — see Rejection.kind. */
+  directRejectedCount: number;
+  cascadeRejectedCount: number;
   committed: boolean;
   message?: string;
   rejections: { items: Rejection[] };

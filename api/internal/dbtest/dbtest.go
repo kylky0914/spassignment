@@ -7,8 +7,10 @@ package dbtest
 import (
 	"context"
 	"os"
+	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -27,8 +29,35 @@ func RequireDatabaseURL(t *testing.T) string {
 	return databaseURL
 }
 
+// suiteLockKey is an arbitrary but fixed key identifying this project's
+// integration-test lock. Any value works provided every test process agrees
+// on it.
+const suiteLockKey int64 = 8_155_301_022
+
+var acquireSuiteLock sync.Once
+
 // Pool returns a connection pool to the integration test database and
 // registers its cleanup with t. Skips the test if TEST_DATABASE_URL is unset.
+//
+// The first call in a process takes a PostgreSQL session advisory lock and
+// holds it until the process exits, which serialises integration tests
+// across test binaries.
+//
+// That is not belt-and-braces: `go test ./...` runs packages concurrently,
+// and per docs/adr/0009-local-container-topology.md every package shares one
+// assets_test database. Import tests must commit rather than roll back
+// (the composite foreign key is DEFERRABLE INITIALLY DEFERRED, so its check
+// fires at COMMIT), so their cleanup is a TRUNCATE — and one package's
+// TRUNCATE lands in the middle of another package's test, which fails with a
+// baffling "0 rows". Reproduced before this guard existed: roughly one run in
+// three failed, in a different package each time.
+//
+// Fixing it here rather than by documenting `go test -p 1 ./...` is
+// deliberate. Ticket 01 requires the bare `go test ./...` to work for anyone
+// with a Go toolchain, and a suite that only passes with a flag the caller
+// has to know about is a suite that fails for the person who did not read
+// the README. The cost is that packages run one at a time; the whole suite
+// is a few seconds, so there is nothing to reclaim by racing.
 func Pool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 
@@ -44,7 +73,31 @@ func Pool(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("dbtest: ping %s: %v", testDatabaseURLEnvVar, err)
 	}
 
+	lockSuite(t, databaseURL)
 	t.Cleanup(pool.Close)
 
 	return pool
+}
+
+// lockSuite acquires the cross-process advisory lock once per test binary.
+//
+// The lock is session-scoped, so it needs a connection of its own that stays
+// open — a pooled connection would be handed back and the lock released with
+// it. The connection is deliberately never closed: the process exiting drops
+// the session, and PostgreSQL releases the lock with it. Releasing it after
+// the first test instead would let the next package in while this one is
+// still running.
+func lockSuite(t *testing.T, databaseURL string) {
+	t.Helper()
+
+	acquireSuiteLock.Do(func() {
+		conn, err := pgx.Connect(context.Background(), databaseURL)
+		if err != nil {
+			t.Fatalf("dbtest: connect for suite lock: %v", err)
+		}
+		if _, err := conn.Exec(context.Background(),
+			"SELECT pg_advisory_lock($1)", suiteLockKey); err != nil {
+			t.Fatalf("dbtest: acquire suite lock: %v", err)
+		}
+	})
 }

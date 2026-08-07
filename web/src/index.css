@@ -326,3 +326,210 @@ code {
   margin: 0;
   font-family: var(--font-mono);
 }
+
+/* Primary nav (ticket 09): Import vs Explorer. */
+
+.app-nav {
+  display: flex;
+  gap: 1.25rem;
+  margin-left: auto;
+  font-size: 0.8125rem;
+}
+
+.app-nav a {
+  color: var(--text-muted);
+}
+
+.app-nav a:hover {
+  color: var(--text-heading);
+}
+
+/* Lazy tree explorer (ticket 09, docs/adr/0006-lazy-tree-loading.md).
+ * Dense and quiet per .claude/skills/frontend-design-direction: indentation,
+ * a small disclosure triangle, type and status as secondary text — no
+ * cards, no per-row borders, no color beyond the existing status/error
+ * palette already established by the import results screen. */
+
+.asset-tree__status {
+  padding: 0.75rem 0;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+.asset-tree__status--error {
+  color: #dc2626;
+}
+
+.asset-tree__status--error button,
+.tree-node__error button {
+  margin-left: 0.625rem;
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.asset-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.875rem;
+}
+
+.tree-node {
+  list-style: none;
+}
+
+.tree-node:focus {
+  outline: none;
+}
+
+.tree-node:focus > .tree-node__row {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 3px;
+}
+
+.tree-node--selected > .tree-node__row {
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+}
+
+.tree-node__row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3125rem 0.5rem;
+  cursor: pointer;
+  border-radius: 3px;
+}
+
+.tree-node__row:hover {
+  background: var(--bg-subtle);
+}
+
+.tree-node__disclosure,
+.tree-node__disclosure-spacer {
+  flex: 0 0 auto;
+  width: 1.25rem;
+  height: 1.25rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tree-node__disclosure {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.tree-node__name {
+  font-weight: 500;
+  color: var(--text-heading);
+}
+
+.tree-node__type {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
+.tree-node__badge {
+  margin-left: auto;
+  padding: 0.0625rem 0.5rem;
+  border-radius: 3px;
+  font-size: 0.75rem;
+  text-transform: capitalize;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+}
+
+.tree-node__badge--in_service {
+  color: #16a34a;
+}
+
+.tree-node__badge--out_of_service {
+  color: #dc2626;
+}
+
+.tree-node__badge--maintenance {
+  color: #b45309;
+}
+
+.tree-node__loading {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-style: italic;
+}
+
+.tree-node__group {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tree-node__error {
+  display: flex;
+  align-items: center;
+  padding: 0.3125rem 0.5rem 0.3125rem 1.75rem;
+  color: #dc2626;
+  font-size: 0.8125rem;
+}
+
+/* --- Ticket 07: Imported/Rejected breakdown on the results screen --- */
+
+.import-results__breakdowns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  margin: -0.5rem 0 1rem;
+}
+
+.import-results__breakdown {
+  display: flex;
+  gap: 0.875rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.import-results__breakdown li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.3125rem;
+  font-size: 0.75rem;
+}
+
+.import-results__breakdown-label {
+  color: var(--text-muted);
+}
+
+.import-results__breakdown-value {
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.rejection-row__kind {
+  flex-shrink: 0;
+  padding: 0.0625rem 0.375rem;
+  border-radius: 3px;
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.rejection-row__kind--direct {
+  background: color-mix(in srgb, #dc2626 10%, var(--bg));
+  color: #dc2626;
+}
+
+.rejection-row__kind--cascade {
+  background: color-mix(in srgb, var(--text-muted) 15%, var(--bg));
+  color: var(--text-muted);
+}

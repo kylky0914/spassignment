@@ -162,7 +162,7 @@ func TestGraph_StoredParentSatisfiesTheParentRule(t *testing.T) {
 			got, importvalidate.DirectRejection)
 	}
 
-	stored := map[string]string{"SS-STORED": "SUBSTATION"}
+	stored := map[string]importvalidate.StoredAsset{"SS-STORED": {AssetType: "SUBSTATION"}}
 	accepted, rejections := importvalidate.Validate(decodeRecords(t, rows), stored)
 	if len(rejections) != 0 {
 		t.Fatalf("against a populated database: rejections = %s, want none", summarise(rejections))
@@ -178,7 +178,7 @@ func TestGraph_StoredParentSatisfiesTheParentRule(t *testing.T) {
 // has to run again in the graph pass against what is stored.
 func TestGraph_StoredParentOfTheWrongTypeIsStillRejected(t *testing.T) {
 	rows := []string{"TX-1,SWB-STORED,TRANSFORMER,Transformer,IN_SERVICE,22,,,,,15/2/09"}
-	stored := map[string]string{"SWB-STORED": "SWITCHBOARD"}
+	stored := map[string]importvalidate.StoredAsset{"SWB-STORED": {AssetType: "SWITCHBOARD"}}
 
 	_, rejections := importvalidate.Validate(decodeRecords(t, rows), stored)
 	if len(rejections) != 1 {

@@ -56,6 +56,49 @@ type AcceptedRow struct {
 	Model             *string
 	SerialNumber      *string
 	CommissionedDate  *time.Time
+	// Outcome is which of Inserted, Updated or Unchanged this row is —
+	// CONTEXT.md's Import outcomes — classified by rules_upsert.go's
+	// classifyOutcome against StoredAsset. It is computed for every
+	// candidate validateRecord builds, but is only meaningful once that
+	// candidate has actually made the Accepted Set: a rejected candidate's
+	// Outcome is never read.
+	Outcome Outcome
+}
+
+// Outcome is one of the three fates CONTEXT.md defines for a row that
+// makes the Accepted Set. A Rejected row never gets one — see Rejection
+// instead.
+type Outcome string
+
+// The three Outcome values ADR-0001 requires alongside Rejected:
+// total = imported + rejected, where imported = inserted + updated +
+// unchanged.
+const (
+	Inserted  Outcome = "inserted"
+	Updated   Outcome = "updated"
+	Unchanged Outcome = "unchanged"
+)
+
+// StoredAsset is what Validate needs to know about a row already in the
+// database to enforce docs/adr/0001-partial-import-with-constrained-upsert.md's
+// constrained upsert: AssetType and ParentAssetID — CONTEXT.md's Structural
+// Fields, which an Import may never change on an existing Asset — plus
+// every Attribute Field, which classifying Updated vs Unchanged requires
+// comparing. The Validation module does no I/O (package doc comment), so
+// this is passed in fully formed, built by internal/store's own
+// StoredAsset and converted at the httpapi seam — exactly as with
+// AcceptedRow/AssetWrite.
+type StoredAsset struct {
+	AssetType         string
+	ParentAssetID     *string
+	AssetName         string
+	OperationalStatus string
+	VoltageKV         *float64
+	RatingKVA         *float64
+	Manufacturer      *string
+	Model             *string
+	SerialNumber      *string
+	CommissionedDate  *time.Time
 }
 
 // RejectionKind distinguishes a Direct Rejection from a Cascade Rejection —
@@ -95,14 +138,17 @@ type Rejection struct {
 // appears. ASSIGNMENT.md §2 allows a child to appear before its parent in
 // the same file, so this lookup has to see the whole file before judging
 // any one row — a single streaming pass could not.
-// storedTypes maps asset_id to Asset Type for Assets already in the
-// database. Per docs/adr/0002-parent-must-be-present-and-accepted.md this is
-// what makes validity a function of the file **plus current database
-// state** rather than of the file alone: a parent already stored satisfies
-// the parent rule for a row whose parent is absent from the upload, so the
-// same file can behave differently on a second Import. Pass an empty map to
-// validate against an empty database.
-func Validate(records []importcsv.Record, storedTypes map[string]string) (accepted []AcceptedRow, rejections []Rejection) {
+// stored maps asset_id to what is already in the database, for every
+// asset_id this Import references. Per docs/adr/0002-parent-must-be-present-and-accepted.md
+// this is what makes validity a function of the file **plus current
+// database state** rather than of the file alone: a parent already stored
+// satisfies the parent rule for a row whose parent is absent from the
+// upload, so the same file can behave differently on a second Import. Per
+// docs/adr/0001-partial-import-with-constrained-upsert.md, the same map
+// also drives the Structural Field check and the Inserted/Updated/Unchanged
+// classification, both of which need more than an Asset Type — see
+// StoredAsset. Pass an empty map to validate against an empty database.
+func Validate(records []importcsv.Record, stored map[string]StoredAsset) (accepted []AcceptedRow, rejections []Rejection) {
 	index := buildFileIndex(records)
 
 	candidates := make([]AcceptedRow, 0, len(records))
@@ -110,7 +156,7 @@ func Validate(records []importcsv.Record, storedTypes map[string]string) (accept
 
 	// Pass one: everything decidable from one row plus a lookup table.
 	for _, rec := range records {
-		row, problems := validateRecord(rec, index)
+		row, problems := validateRecord(rec, index, stored)
 		if len(problems) > 0 {
 			rejections = append(rejections, Rejection{
 				Line:    rec.Line,
@@ -127,7 +173,7 @@ func Validate(records []importcsv.Record, storedTypes map[string]string) (accept
 	// Pass two: the graph, repeated to a fixpoint. It needs to know which
 	// asset_ids appeared anywhere in the file — including on rows pass one
 	// already Rejected — to tell a Cascade Rejection from a Direct one.
-	accepted, graphRejections := resolveGraph(candidates, storedTypes, fileAssetIDs(records))
+	accepted, graphRejections := resolveGraph(candidates, stored, fileAssetIDs(records))
 
 	return accepted, append(rejections, graphRejections...)
 }
@@ -148,7 +194,7 @@ func fileAssetIDs(records []importcsv.Record) map[string]bool {
 // problem found, rather than stopping at the first — a row missing
 // asset_id and carrying a bad date reports both in one Rejection instead of
 // making the user fix one issue at a time.
-func validateRecord(rec importcsv.Record, index fileIndex) (AcceptedRow, []string) {
+func validateRecord(rec importcsv.Record, index fileIndex, stored map[string]StoredAsset) (AcceptedRow, []string) {
 	var problems []string
 
 	assetID := strings.TrimSpace(field(rec, importcsv.ColAssetID))
@@ -181,6 +227,9 @@ func validateRecord(rec importcsv.Record, index fileIndex) (AcceptedRow, []strin
 	// which is why it runs last — see checkHierarchy's own doc comment for
 	// exactly what it can and cannot decide.
 	problems = append(problems, checkHierarchy(assetID, assetType, parentAssetID, index)...)
+	// Only meaningful once asset_id is known to already exist — see
+	// checkStructuralFieldsUnchanged's own doc comment.
+	problems = append(problems, checkStructuralFieldsUnchanged(assetID, assetType, parentAssetID, stored)...)
 
 	row := AcceptedRow{
 		Line:              rec.Line,
@@ -197,6 +246,11 @@ func validateRecord(rec importcsv.Record, index fileIndex) (AcceptedRow, []strin
 		SerialNumber:      optionalString(field(rec, importcsv.ColSerialNumber)),
 		CommissionedDate:  commissionedDate,
 	}
+	// Computed regardless of whether problems is empty: harmless when the
+	// row goes on to be Rejected (Validate never reads Outcome off a
+	// Rejection), and keeping it unconditional avoids a second branch here
+	// that would have to stay in sync with the one above.
+	row.Outcome = classifyOutcome(row, stored)
 
 	return row, problems
 }

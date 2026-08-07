@@ -42,7 +42,7 @@ import (
 // they have N problems to fix when some number of them are symptoms.
 func resolveGraph(
 	candidates []AcceptedRow,
-	storedTypes map[string]string,
+	stored map[string]StoredAsset,
 	fileAssetIDs map[string]bool,
 ) ([]AcceptedRow, []Rejection) {
 	surviving := candidates
@@ -56,7 +56,7 @@ func resolveGraph(
 		var removed []Rejection
 
 		for _, row := range surviving {
-			if problem := checkParentResolves(row, byID, storedTypes, fileAssetIDs); problem != nil {
+			if problem := checkParentResolves(row, byID, stored, fileAssetIDs); problem != nil {
 				removed = append(removed, *problem)
 				continue
 			}
@@ -75,7 +75,7 @@ func resolveGraph(
 	// standing has a parent that resolves; what is not yet proven is that
 	// following those parents actually terminates at a Substation rather
 	// than going round forever.
-	kept, rootRejections := checkRootResolution(surviving, storedTypes)
+	kept, rootRejections := checkRootResolution(surviving, stored)
 	return kept, append(rejections, rootRejections...)
 }
 
@@ -87,7 +87,7 @@ func resolveGraph(
 func checkParentResolves(
 	row AcceptedRow,
 	byID map[string]AcceptedRow,
-	storedTypes map[string]string,
+	stored map[string]StoredAsset,
 	fileAssetIDs map[string]bool,
 ) *Rejection {
 	if row.AssetType == string(domain.AssetTypeSubstation) {
@@ -104,11 +104,11 @@ func checkParentResolves(
 		return permittedParentProblem(row, parent.AssetType, parentID)
 	}
 
-	if storedType, stored := storedTypes[parentID]; stored {
+	if existing, isStored := stored[parentID]; isStored {
 		// The per-row pass could not check this pair: the parent is not in
 		// the file, so its Asset Type was not readable there. It is
 		// readable now.
-		return permittedParentProblem(row, storedType, parentID)
+		return permittedParentProblem(row, existing.AssetType, parentID)
 	}
 
 	if fileAssetIDs[parentID] {
@@ -172,14 +172,14 @@ func permittedParentProblem(row AcceptedRow, parentType, parentID string) *Rejec
 // A chain that revisits a row it has already seen is a cycle. Cycles are
 // Direct Rejections: every row in one is equally implicated, and unlike a
 // Cascade there is no single ancestor whose repair clears the rest.
-func checkRootResolution(rows []AcceptedRow, storedTypes map[string]string) ([]AcceptedRow, []Rejection) {
+func checkRootResolution(rows []AcceptedRow, stored map[string]StoredAsset) ([]AcceptedRow, []Rejection) {
 	byID := indexByID(rows)
 
 	var kept []AcceptedRow
 	var rejections []Rejection
 
 	for _, row := range rows {
-		if cycle, ok := walkToRoot(row, byID, storedTypes); !ok {
+		if cycle, ok := walkToRoot(row, byID, stored); !ok {
 			rejections = append(rejections, Rejection{
 				Line:    row.Line,
 				AssetID: row.AssetID,
@@ -197,7 +197,7 @@ func checkRootResolution(rows []AcceptedRow, storedTypes map[string]string) ([]A
 // walkToRoot follows a row's parent chain. It returns ok when the chain
 // terminates at a Substation or at an already-stored Asset, and otherwise a
 // message describing why it did not.
-func walkToRoot(row AcceptedRow, byID map[string]AcceptedRow, storedTypes map[string]string) (string, bool) {
+func walkToRoot(row AcceptedRow, byID map[string]AcceptedRow, stored map[string]StoredAsset) (string, bool) {
 	seen := map[string]bool{}
 	current := row
 
@@ -220,7 +220,7 @@ func walkToRoot(row AcceptedRow, byID map[string]AcceptedRow, storedTypes map[st
 		}
 		parentID := *current.ParentAssetID
 
-		if _, stored := storedTypes[parentID]; stored {
+		if _, isStored := stored[parentID]; isStored {
 			// Already persisted, therefore already known to resolve.
 			return "", true
 		}

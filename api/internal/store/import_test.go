@@ -196,10 +196,10 @@ func TestImport_ReimportUpdatesAttributeFieldsOnlyNeverStructuralFields(t *testi
 		t.Fatalf("second result = %+v, want Committed=true ImportedCount=1", result)
 	}
 
-	var assetType, assetName, status string
+	var assetType, assetName, status, parentType string
 	err = pool.QueryRow(ctx,
-		`SELECT asset_type, asset_name, operational_status FROM assets WHERE asset_id = 'TX-UP'`,
-	).Scan(&assetType, &assetName, &status)
+		`SELECT asset_type, asset_name, operational_status, parent_type FROM assets WHERE asset_id = 'TX-UP'`,
+	).Scan(&assetType, &assetName, &status, &parentType)
 	if err != nil {
 		t.Fatalf("query written row: %v", err)
 	}
@@ -212,6 +212,13 @@ func TestImport_ReimportUpdatesAttributeFieldsOnlyNeverStructuralFields(t *testi
 	}
 	if status != "MAINTENANCE" {
 		t.Errorf("operational_status = %q, want %q", status, "MAINTENANCE")
+	}
+	// parent_type is denormalised from the parent's own asset_type
+	// (ADR-0003) and is neither a CSV column nor part of the ON CONFLICT DO
+	// UPDATE SET list — it must survive an Attribute-only update
+	// unchanged, exactly like the Structural Fields it derives from.
+	if parentType != "SUBSTATION" {
+		t.Errorf("parent_type = %q, want it to remain %q across an Attribute-only update", parentType, "SUBSTATION")
 	}
 }
 

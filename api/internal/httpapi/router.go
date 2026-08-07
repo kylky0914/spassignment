@@ -19,5 +19,9 @@ func NewRouter(pool *pgxpool.Pool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", handleHealth(pool))
 	mux.HandleFunc("POST /api/imports", handleImports(pool))
+	// Lazy tree explorer (ticket 09, docs/adr/0006): roots first paint,
+	// then one node's children on expansion.
+	mux.HandleFunc("GET /api/assets/roots", handleAssetRoots(pool))
+	mux.HandleFunc("GET /api/assets/{id}/children", handleAssetChildren(pool))
 	return withPanicRecovery(withRequestLogging(mux))
 }

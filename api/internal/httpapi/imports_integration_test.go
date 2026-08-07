@@ -55,6 +55,10 @@ type importBody struct {
 	ImportedCount int    `json:"importedCount"`
 	RejectedCount int    `json:"rejectedCount"`
 
+	InsertedCount  int `json:"insertedCount"`
+	UpdatedCount   int `json:"updatedCount"`
+	UnchangedCount int `json:"unchangedCount"`
+
 	DirectRejectedCount  int  `json:"directRejectedCount"`
 	CascadeRejectedCount int  `json:"cascadeRejectedCount"`
 	Committed            bool `json:"committed"`
@@ -352,12 +356,20 @@ func TestHandleImports_ReUpload_UpdatesAttributeFieldsOnly(t *testing.T) {
 	if !firstResult.Committed || firstResult.ImportedCount != 1 {
 		t.Fatalf("first upload result = %+v, want Committed=true ImportedCount=1", firstResult)
 	}
+	if firstResult.InsertedCount != 1 || firstResult.UpdatedCount != 0 || firstResult.UnchangedCount != 0 {
+		t.Errorf("first upload outcome = inserted=%d updated=%d unchanged=%d, want 1/0/0",
+			firstResult.InsertedCount, firstResult.UpdatedCount, firstResult.UnchangedCount)
+	}
 
 	secondCSV := csvHeader + "\nSS-001,,SUBSTATION,Renamed,MAINTENANCE,22,,,,SUB-1,15/2/09\n"
 	resp = postCSV(t, server.URL, secondCSV)
 	secondResult := decodeImportBody(t, resp)
 	if !secondResult.Committed || secondResult.ImportedCount != 1 {
 		t.Fatalf("second upload result = %+v, want Committed=true ImportedCount=1", secondResult)
+	}
+	if secondResult.InsertedCount != 0 || secondResult.UpdatedCount != 1 || secondResult.UnchangedCount != 0 {
+		t.Errorf("second upload outcome = inserted=%d updated=%d unchanged=%d, want 0/1/0",
+			secondResult.InsertedCount, secondResult.UpdatedCount, secondResult.UnchangedCount)
 	}
 
 	var name, status string
@@ -379,6 +391,196 @@ func TestHandleImports_ReUpload_UpdatesAttributeFieldsOnly(t *testing.T) {
 	}
 	if count != 1 {
 		t.Errorf("assets table has %d rows, want 1 (an upsert, not a second insert)", count)
+	}
+}
+
+// TestHandleImports_ReUpload_ByteIdenticalFile_ReportsEveryRowUnchanged is
+// ADR-0001's whole point at the HTTP seam: re-uploading the exact same file
+// must not report hundreds of phantom updates.
+func TestHandleImports_ReUpload_ByteIdenticalFile_ReportsEveryRowUnchanged(t *testing.T) {
+	server, _ := testServer(t)
+
+	csv := csvHeader + "\n" +
+		"SS-001,,SUBSTATION,Aurora Substation,IN_SERVICE,22,,,,SUB-1,15/2/09\n" +
+		"TX-001,SS-001,TRANSFORMER,Aurora T1,IN_SERVICE,22,2000,Arcwell,TXR-2000,TX1,12/3/10\n"
+
+	first := decodeImportBody(t, postCSV(t, server.URL, csv))
+	if !first.Committed || first.ImportedCount != 2 {
+		t.Fatalf("first upload = %+v, want Committed=true ImportedCount=2", first)
+	}
+	if first.InsertedCount != 2 || first.UpdatedCount != 0 || first.UnchangedCount != 0 {
+		t.Errorf("first upload outcome = inserted=%d updated=%d unchanged=%d, want 2/0/0",
+			first.InsertedCount, first.UpdatedCount, first.UnchangedCount)
+	}
+
+	second := decodeImportBody(t, postCSV(t, server.URL, csv))
+	if !second.Committed || second.ImportedCount != 2 {
+		t.Fatalf("second upload = %+v, want Committed=true ImportedCount=2", second)
+	}
+	if second.InsertedCount != 0 || second.UpdatedCount != 0 || second.UnchangedCount != 2 {
+		t.Errorf("second upload outcome = inserted=%d updated=%d unchanged=%d, want 0/0/2 — a byte-identical re-upload must report Unchanged, not Updated",
+			second.InsertedCount, second.UpdatedCount, second.UnchangedCount)
+	}
+}
+
+// TestHandleImports_ReUpload_BlankOptionalFields_ReimportedIdentically_ReportsUnchanged
+// pins the trap the ticket calls out explicitly: an Attribute Field left
+// blank is NULL in Postgres, and NULL != NULL in SQL. This asset has every
+// optional column blank on both uploads, which is exactly the shape that
+// breaks a NULL-unsafe comparison.
+func TestHandleImports_ReUpload_BlankOptionalFields_ReimportedIdentically_ReportsUnchanged(t *testing.T) {
+	server, _ := testServer(t)
+
+	// voltage_kv, rating_kva, manufacturer, model, serial_number and
+	// commissioned_date are all blank.
+	csv := csvHeader + "\nSS-001,,SUBSTATION,Aurora Substation,IN_SERVICE,,,,,,\n"
+
+	first := decodeImportBody(t, postCSV(t, server.URL, csv))
+	if !first.Committed || first.InsertedCount != 1 {
+		t.Fatalf("first upload = %+v, want Committed=true InsertedCount=1", first)
+	}
+
+	second := decodeImportBody(t, postCSV(t, server.URL, csv))
+	if !second.Committed {
+		t.Fatalf("second upload = %+v, want Committed=true", second)
+	}
+	if second.UnchangedCount != 1 || second.UpdatedCount != 0 {
+		t.Errorf("second upload outcome = updated=%d unchanged=%d, want 0/1 — blank optional fields on both sides must compare equal",
+			second.UpdatedCount, second.UnchangedCount)
+	}
+}
+
+// TestHandleImports_ReUpload_OneAttributeFieldChanged_ReportsOneUpdatedRestUnchanged
+// is the acceptance criterion by name: changing one Attribute Field on one
+// row of a multi-row re-upload reports exactly one Updated and the rest
+// Unchanged.
+func TestHandleImports_ReUpload_OneAttributeFieldChanged_ReportsOneUpdatedRestUnchanged(t *testing.T) {
+	server, _ := testServer(t)
+
+	firstCSV := csvHeader + "\n" +
+		"SS-001,,SUBSTATION,Aurora,IN_SERVICE,22,,,,SUB-1,15/2/09\n" +
+		"TX-001,SS-001,TRANSFORMER,Aurora T1,IN_SERVICE,22,2000,Arcwell,TXR-2000,TX1,12/3/10\n" +
+		"TX-002,SS-001,TRANSFORMER,Aurora T2,IN_SERVICE,22,1000,Helios,TXR-1000,TX2,12/4/11\n"
+	first := decodeImportBody(t, postCSV(t, server.URL, firstCSV))
+	if !first.Committed || first.InsertedCount != 3 {
+		t.Fatalf("first upload = %+v, want Committed=true InsertedCount=3", first)
+	}
+
+	// Only TX-001's operational_status (an Attribute Field) changes.
+	secondCSV := csvHeader + "\n" +
+		"SS-001,,SUBSTATION,Aurora,IN_SERVICE,22,,,,SUB-1,15/2/09\n" +
+		"TX-001,SS-001,TRANSFORMER,Aurora T1,MAINTENANCE,22,2000,Arcwell,TXR-2000,TX1,12/3/10\n" +
+		"TX-002,SS-001,TRANSFORMER,Aurora T2,IN_SERVICE,22,1000,Helios,TXR-1000,TX2,12/4/11\n"
+	second := decodeImportBody(t, postCSV(t, server.URL, secondCSV))
+	if !second.Committed {
+		t.Fatalf("second upload = %+v, want Committed=true", second)
+	}
+	if second.UpdatedCount != 1 {
+		t.Errorf("UpdatedCount = %d, want 1", second.UpdatedCount)
+	}
+	if second.UnchangedCount != 2 {
+		t.Errorf("UnchangedCount = %d, want 2", second.UnchangedCount)
+	}
+	if second.InsertedCount != 0 {
+		t.Errorf("InsertedCount = %d, want 0", second.InsertedCount)
+	}
+}
+
+// TestHandleImports_ReUpload_StructuralFieldChange_IsDirectRejectionNamingBothValues
+// pins ADR-0001's constraint at the HTTP seam: an existing Asset's
+// asset_type or parent_asset_id can never move via a re-import, and the
+// attempt is a Direct Rejection naming both the stored and submitted value
+// — not a silent no-op, and not a structural change that quietly lands.
+func TestHandleImports_ReUpload_StructuralFieldChange_IsDirectRejectionNamingBothValues(t *testing.T) {
+	server, pool := testServer(t)
+
+	firstCSV := csvHeader + "\n" +
+		"SS-001,,SUBSTATION,Aurora,IN_SERVICE,22,,,,SUB-1,15/2/09\n" +
+		"SS-002,,SUBSTATION,Boreal,IN_SERVICE,22,,,,SUB-2,15/2/09\n" +
+		"TX-001,SS-001,TRANSFORMER,Aurora T1,IN_SERVICE,22,2000,,,TX1,12/3/10\n"
+	first := decodeImportBody(t, postCSV(t, server.URL, firstCSV))
+	if !first.Committed || first.InsertedCount != 3 {
+		t.Fatalf("first upload = %+v, want Committed=true InsertedCount=3", first)
+	}
+
+	// TX-001 attempts to move from SS-001 to SS-002 — a Structural Field
+	// change, not a normal Attribute Field update.
+	secondCSV := csvHeader + "\n" +
+		"SS-001,,SUBSTATION,Aurora,IN_SERVICE,22,,,,SUB-1,15/2/09\n" +
+		"SS-002,,SUBSTATION,Boreal,IN_SERVICE,22,,,,SUB-2,15/2/09\n" +
+		"TX-001,SS-002,TRANSFORMER,Aurora T1,IN_SERVICE,22,2000,,,TX1,12/3/10\n"
+	second := decodeImportBody(t, postCSV(t, server.URL, secondCSV))
+	if !second.Committed {
+		t.Fatalf("second upload = %+v, want Committed=true (the two good rows should still land)", second)
+	}
+	if second.RejectedCount != 1 {
+		t.Fatalf("RejectedCount = %d, want 1", second.RejectedCount)
+	}
+	if second.DirectRejectedCount != 1 {
+		t.Errorf("DirectRejectedCount = %d, want 1", second.DirectRejectedCount)
+	}
+
+	rej := second.Rejections.Items[0]
+	if rej.AssetID != "TX-001" {
+		t.Fatalf("rejected AssetID = %q, want %q", rej.AssetID, "TX-001")
+	}
+	if rej.Kind != "direct" {
+		t.Errorf("Kind = %q, want %q", rej.Kind, "direct")
+	}
+	if !strings.Contains(rej.Message, "parent_asset_id") {
+		t.Errorf("Message = %q, want it to name parent_asset_id", rej.Message)
+	}
+	if !strings.Contains(rej.Message, `"SS-001"`) || !strings.Contains(rej.Message, `"SS-002"`) {
+		t.Errorf("Message = %q, want both the stored (%q) and submitted (%q) value", rej.Message, "SS-001", "SS-002")
+	}
+
+	// TX-001 must still be parented under SS-001 — the attempted move
+	// never took effect.
+	var parentID string
+	if err := pool.QueryRow(context.Background(),
+		"SELECT parent_asset_id FROM assets WHERE asset_id = 'TX-001'").Scan(&parentID); err != nil {
+		t.Fatalf("query TX-001: %v", err)
+	}
+	if parentID != "SS-001" {
+		t.Errorf("TX-001.parent_asset_id = %q, want it to remain %q", parentID, "SS-001")
+	}
+}
+
+// TestHandleImports_LaterImport_StoredParentSatisfiesParentRule pins
+// ticket 06's ADR-0002 consequence at the HTTP seam: a parent already
+// stored (from an earlier Import) satisfies the parent rule for a row in a
+// later Import whose file does not itself contain that parent.
+func TestHandleImports_LaterImport_StoredParentSatisfiesParentRule(t *testing.T) {
+	server, pool := testServer(t)
+
+	firstCSV := csvHeader + "\nSS-001,,SUBSTATION,Aurora Substation,IN_SERVICE,22,,,,SUB-1,15/2/09\n"
+	first := decodeImportBody(t, postCSV(t, server.URL, firstCSV))
+	if !first.Committed || first.InsertedCount != 1 {
+		t.Fatalf("first upload = %+v, want Committed=true InsertedCount=1", first)
+	}
+
+	// This file never mentions SS-001's own row — only a child naming it as
+	// parent_asset_id. Against ticket 05 alone this would be unresolvable;
+	// ADR-0002 makes it resolve against the database.
+	secondCSV := csvHeader + "\nTX-001,SS-001,TRANSFORMER,Aurora T1,IN_SERVICE,22,2000,,,TX1,12/3/10\n"
+	second := decodeImportBody(t, postCSV(t, server.URL, secondCSV))
+	if !second.Committed {
+		t.Fatalf("second upload = %+v, want Committed=true", second)
+	}
+	if second.RejectedCount != 0 {
+		t.Fatalf("second upload Rejections = %+v, want none", second.Rejections.Items)
+	}
+	if second.InsertedCount != 1 {
+		t.Errorf("InsertedCount = %d, want 1", second.InsertedCount)
+	}
+
+	var parentType string
+	if err := pool.QueryRow(context.Background(),
+		"SELECT parent_type FROM assets WHERE asset_id = 'TX-001'").Scan(&parentType); err != nil {
+		t.Fatalf("query TX-001: %v", err)
+	}
+	if parentType != "SUBSTATION" {
+		t.Errorf("TX-001.parent_type = %q, want %q (resolved against the already-stored parent)", parentType, "SUBSTATION")
 	}
 }
 
@@ -499,6 +701,19 @@ func TestHandleImports_SuppliedFixture_203AcceptedAnd19Rejected(t *testing.T) {
 		t.Errorf("direct(%d) + cascade(%d) != rejected(%d)",
 			body.DirectRejectedCount, body.CascadeRejectedCount, body.RejectedCount)
 	}
+	// A first Import into an empty database: every accepted row is new, so
+	// imported = inserted, with nothing Updated or Unchanged yet.
+	if body.InsertedCount != 203 {
+		t.Errorf("InsertedCount = %d, want 203", body.InsertedCount)
+	}
+	if body.UpdatedCount != 0 || body.UnchangedCount != 0 {
+		t.Errorf("UpdatedCount = %d, UnchangedCount = %d, want 0/0 on a first Import",
+			body.UpdatedCount, body.UnchangedCount)
+	}
+	if body.InsertedCount+body.UpdatedCount+body.UnchangedCount != body.ImportedCount {
+		t.Errorf("inserted(%d) + updated(%d) + unchanged(%d) != imported(%d)",
+			body.InsertedCount, body.UpdatedCount, body.UnchangedCount, body.ImportedCount)
+	}
 
 	// PNL-CY-D is the row docs/csv-findings.md singles out: it breaks no
 	// per-row rule and is caught only by walking the parent graph. Its
@@ -523,5 +738,61 @@ func TestHandleImports_SuppliedFixture_203AcceptedAnd19Rejected(t *testing.T) {
 	}
 	if stored != 203 {
 		t.Errorf("assets table has %d rows, want 203", stored)
+	}
+}
+
+// TestHandleImports_SuppliedFixtureUploadedTwice_SecondUploadIsAllUnchanged
+// is ticket 07's version of the same acceptance test: upload the supplied
+// fixture, then upload the byte-identical file again. The second response
+// must report the same 203 imported / 19 rejected split, but now as
+// 0 inserted / 0 updated / 203 unchanged — this is the concrete case
+// ADR-0001 exists to make honest: an asset data manager re-uploading the
+// same extract should see "nothing changed", not 203 phantom updates.
+func TestHandleImports_SuppliedFixtureUploadedTwice_SecondUploadIsAllUnchanged(t *testing.T) {
+	server, pool := testServer(t)
+
+	fixture, err := os.ReadFile(
+		filepath.Join("..", "..", "..", "docs", "take-home_assignment_kang_yang", "grid_assets.csv"))
+	if err != nil {
+		t.Fatalf("read supplied fixture: %v", err)
+	}
+
+	first := decodeImportBody(t, postCSV(t, server.URL, string(fixture)))
+	if !first.Committed || first.ImportedCount != 203 || first.RejectedCount != 19 {
+		t.Fatalf("first upload = %+v, want Committed=true ImportedCount=203 RejectedCount=19", first)
+	}
+	if first.InsertedCount != 203 {
+		t.Fatalf("first upload InsertedCount = %d, want 203", first.InsertedCount)
+	}
+
+	second := decodeImportBody(t, postCSV(t, server.URL, string(fixture)))
+	if !second.Committed {
+		t.Fatalf("second upload Committed = false, want true — message: %s", second.Message)
+	}
+	if second.TotalRows != 222 {
+		t.Errorf("second upload TotalRows = %d, want 222", second.TotalRows)
+	}
+	if second.ImportedCount != 203 {
+		t.Errorf("second upload ImportedCount = %d, want 203", second.ImportedCount)
+	}
+	if second.RejectedCount != 19 {
+		t.Errorf("second upload RejectedCount = %d, want 19", second.RejectedCount)
+	}
+	if second.InsertedCount != 0 {
+		t.Errorf("second upload InsertedCount = %d, want 0", second.InsertedCount)
+	}
+	if second.UpdatedCount != 0 {
+		t.Errorf("second upload UpdatedCount = %d, want 0", second.UpdatedCount)
+	}
+	if second.UnchangedCount != 203 {
+		t.Errorf("second upload UnchangedCount = %d, want 203", second.UnchangedCount)
+	}
+
+	var stored int
+	if err := pool.QueryRow(context.Background(), "SELECT count(*) FROM assets").Scan(&stored); err != nil {
+		t.Fatalf("count stored: %v", err)
+	}
+	if stored != 203 {
+		t.Errorf("assets table has %d rows, want 203 — the second upload must not have inserted duplicates", stored)
 	}
 }

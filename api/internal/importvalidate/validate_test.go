@@ -17,7 +17,9 @@ import (
 // stored satisfies the parent rule, so this is what lets a one-row fixture
 // isolate the rule it is actually testing instead of tripping the graph
 // pass over a parent that was never in the file.
-var storedSubstation = map[string]string{"SS-001": "SUBSTATION"}
+var storedSubstation = map[string]importvalidate.StoredAsset{
+	"SS-001": {AssetType: "SUBSTATION"},
+}
 
 func recordAt(line int, fields ...string) importcsv.Record {
 	return importcsv.Record{Line: line, Fields: fields}
