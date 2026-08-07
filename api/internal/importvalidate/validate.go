@@ -39,8 +39,13 @@ import (
 // type its Postgres column needs. Optional fields are nil when the CSV
 // left them blank.
 type AcceptedRow struct {
-	Line              int
-	AssetID           string
+	Line    int
+	AssetID string
+	// Raw is the row exactly as submitted. A row can survive the per-row
+	// pass and still be Rejected by the graph pass, and CONTEXT.md requires
+	// every Rejection to carry the raw row — so it has to be kept on the
+	// candidate, not discarded once the per-row checks pass.
+	Raw               map[string]string
 	ParentAssetID     *string
 	AssetType         string
 	AssetName         string
@@ -90,12 +95,20 @@ type Rejection struct {
 // appears. ASSIGNMENT.md §2 allows a child to appear before its parent in
 // the same file, so this lookup has to see the whole file before judging
 // any one row — a single streaming pass could not.
-func Validate(records []importcsv.Record) (accepted []AcceptedRow, rejections []Rejection) {
+// storedTypes maps asset_id to Asset Type for Assets already in the
+// database. Per docs/adr/0002-parent-must-be-present-and-accepted.md this is
+// what makes validity a function of the file **plus current database
+// state** rather than of the file alone: a parent already stored satisfies
+// the parent rule for a row whose parent is absent from the upload, so the
+// same file can behave differently on a second Import. Pass an empty map to
+// validate against an empty database.
+func Validate(records []importcsv.Record, storedTypes map[string]string) (accepted []AcceptedRow, rejections []Rejection) {
 	index := buildFileIndex(records)
 
-	accepted = make([]AcceptedRow, 0, len(records))
+	candidates := make([]AcceptedRow, 0, len(records))
 	rejections = make([]Rejection, 0)
 
+	// Pass one: everything decidable from one row plus a lookup table.
 	for _, rec := range records {
 		row, problems := validateRecord(rec, index)
 		if len(problems) > 0 {
@@ -108,10 +121,27 @@ func Validate(records []importcsv.Record) (accepted []AcceptedRow, rejections []
 			})
 			continue
 		}
-		accepted = append(accepted, row)
+		candidates = append(candidates, row)
 	}
 
-	return accepted, rejections
+	// Pass two: the graph, repeated to a fixpoint. It needs to know which
+	// asset_ids appeared anywhere in the file — including on rows pass one
+	// already Rejected — to tell a Cascade Rejection from a Direct one.
+	accepted, graphRejections := resolveGraph(candidates, storedTypes, fileAssetIDs(records))
+
+	return accepted, append(rejections, graphRejections...)
+}
+
+// fileAssetIDs is every asset_id present anywhere in the file, whatever
+// became of the row carrying it.
+func fileAssetIDs(records []importcsv.Record) map[string]bool {
+	ids := make(map[string]bool, len(records))
+	for _, rec := range records {
+		if assetID := strings.TrimSpace(field(rec, importcsv.ColAssetID)); assetID != "" {
+			ids[assetID] = true
+		}
+	}
+	return ids
 }
 
 // validateRecord runs every check against one record and collects every
@@ -155,6 +185,7 @@ func validateRecord(rec importcsv.Record, index fileIndex) (AcceptedRow, []strin
 	row := AcceptedRow{
 		Line:              rec.Line,
 		AssetID:           assetID,
+		Raw:               rec.RawRow(),
 		ParentAssetID:     optionalString(field(rec, importcsv.ColParentAssetID)),
 		AssetType:         assetType,
 		AssetName:         assetName,

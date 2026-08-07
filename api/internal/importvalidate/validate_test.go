@@ -11,6 +11,14 @@ import (
 // recordAt builds an importcsv.Record from CSV fields, in Header order, for
 // tests that want to exercise Validate directly without going through
 // Decode.
+// storedSubstation stands in for a database that already holds SS-001, the
+// Substation most single-row fixtures below name as their parent. Per
+// docs/adr/0002-parent-must-be-present-and-accepted.md a parent already
+// stored satisfies the parent rule, so this is what lets a one-row fixture
+// isolate the rule it is actually testing instead of tripping the graph
+// pass over a parent that was never in the file.
+var storedSubstation = map[string]string{"SS-001": "SUBSTATION"}
+
 func recordAt(line int, fields ...string) importcsv.Record {
 	return importcsv.Record{Line: line, Fields: fields}
 }
@@ -56,7 +64,7 @@ func TestValidate_RequiredFields(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			accepted, rejections := importvalidate.Validate([]importcsv.Record{recordAt(2, tt.fields...)})
+			accepted, rejections := importvalidate.Validate([]importcsv.Record{recordAt(2, tt.fields...)}, storedSubstation)
 
 			if tt.wantAccept {
 				if len(rejections) != 0 {
@@ -117,7 +125,7 @@ func TestValidate_NumericAndDateParsing(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			accepted, rejections := importvalidate.Validate([]importcsv.Record{recordAt(5, tt.fields...)})
+			accepted, rejections := importvalidate.Validate([]importcsv.Record{recordAt(5, tt.fields...)}, storedSubstation)
 
 			if tt.wantAccept {
 				if len(rejections) != 0 {
@@ -142,7 +150,7 @@ func TestValidate_NumericAndDateParsing(t *testing.T) {
 func TestValidate_RejectionCarriesLineAssetIDAndRawRow(t *testing.T) {
 	rec := recordAt(42, "", "", "SUBSTATION", "Aurora", "IN_SERVICE", "", "", "", "", "", "15/2/09")
 
-	_, rejections := importvalidate.Validate([]importcsv.Record{rec})
+	_, rejections := importvalidate.Validate([]importcsv.Record{rec}, storedSubstation)
 	if len(rejections) != 1 {
 		t.Fatalf("got %d rejections, want 1", len(rejections))
 	}
@@ -164,7 +172,7 @@ func TestValidate_RejectionCarriesLineAssetIDAndRawRow(t *testing.T) {
 
 func TestValidate_AcceptedRowTrimsAndNilsBlankOptionalFields(t *testing.T) {
 	fields := []string{"SS-001", "", "SUBSTATION", " Aurora Substation ", "IN_SERVICE", "", "", "", "", "", ""}
-	accepted, rejections := importvalidate.Validate([]importcsv.Record{recordAt(2, fields...)})
+	accepted, rejections := importvalidate.Validate([]importcsv.Record{recordAt(2, fields...)}, storedSubstation)
 
 	if len(rejections) != 0 {
 		t.Fatalf("got %d rejections, want 0: %+v", len(rejections), rejections)

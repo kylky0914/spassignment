@@ -160,18 +160,26 @@ func TestPermittedParent_HalfNullParentIsSchemaOnly(t *testing.T) {
 func goValidatorAccepts(t *testing.T, p pair) bool {
 	t.Helper()
 
-	const childID, parentID = "CHILD-1", "PARENT-1"
+	const childID, parentID, rootID = "CHILD-1", "PARENT-1", "SS-ROOT"
 
 	rows := []string{csvRow(childID, parentIDFor(p, parentID), p.assetType)}
 	if p.parentType != noParent {
-		// The parent row only has to be present for its Asset Type to be
-		// readable off the file; whether the parent row is itself valid is
-		// a separate question, and ticket 06's, not this rule's.
-		rows = append(rows, csvRow(parentID, "", p.parentType))
+		// The parent row must itself be valid and rooted, or the graph pass
+		// would Cascade-Reject the child for its ancestor's sake and this
+		// test would report a drift that is really just a broken fixture.
+		// So a non-Substation parent gets a Substation of its own, and the
+		// only thing left varying between subtests is the type pair under
+		// test.
+		parentsParent := ""
+		if p.parentType != string(domain.AssetTypeSubstation) {
+			parentsParent = rootID
+			rows = append(rows, csvRow(rootID, "", string(domain.AssetTypeSubstation)))
+		}
+		rows = append(rows, csvRow(parentID, parentsParent, p.parentType))
 	}
 
 	records := decodeRecords(t, rows)
-	accepted, _ := importvalidate.Validate(records)
+	accepted, _ := importvalidate.Validate(records, nil)
 
 	for _, row := range accepted {
 		if row.AssetID == childID {

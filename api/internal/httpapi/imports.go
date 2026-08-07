@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"mime/multipart"
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -47,13 +48,51 @@ type rejectionResponse struct {
 // ask for: total rows, Imported rows, Rejected rows, and an explicit
 // statement of whether data was committed.
 type importResponse struct {
-	ImportID      string                           `json:"importId"`
-	TotalRows     int                              `json:"totalRows"`
-	ImportedCount int                              `json:"importedCount"`
-	RejectedCount int                              `json:"rejectedCount"`
-	Committed     bool                             `json:"committed"`
-	Message       string                           `json:"message,omitempty"`
-	Rejections    itemsEnvelope[rejectionResponse] `json:"rejections"`
+	ImportID      string `json:"importId"`
+	TotalRows     int    `json:"totalRows"`
+	ImportedCount int    `json:"importedCount"`
+	RejectedCount int    `json:"rejectedCount"`
+	// DirectRejectedCount and CascadeRejectedCount split RejectedCount into
+	// problems the user must fix and symptoms that clear on their own once
+	// an ancestor is fixed — CONTEXT.md. The distinction is the difference
+	// between "you have nineteen rows to repair" and "you have eighteen,
+	// and one of those repairs takes the last one with it".
+	DirectRejectedCount  int                              `json:"directRejectedCount"`
+	CascadeRejectedCount int                              `json:"cascadeRejectedCount"`
+	Committed            bool                             `json:"committed"`
+	Message              string                           `json:"message,omitempty"`
+	Rejections           itemsEnvelope[rejectionResponse] `json:"rejections"`
+}
+
+// countRejectionKinds splits Rejections into Direct and Cascade counts.
+func countRejectionKinds(rejections []importvalidate.Rejection) (direct, cascade int) {
+	for _, rej := range rejections {
+		if rej.Kind == importvalidate.CascadeRejection {
+			cascade++
+			continue
+		}
+		direct++
+	}
+	return direct, cascade
+}
+
+// referencedAssetIDs collects every asset_id and parent_asset_id in the
+// file, so one query can fetch everything already stored that this Import
+// might resolve against.
+func referencedAssetIDs(records []importcsv.Record) []string {
+	seen := make(map[string]bool, len(records)*2)
+	var ids []string
+	for _, rec := range records {
+		for _, col := range []int{importcsv.ColAssetID, importcsv.ColParentAssetID} {
+			id := strings.TrimSpace(rec.Fields[col])
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // handleImports serves POST /api/imports: a multipart CSV upload that
@@ -85,11 +124,23 @@ func handleImports(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
-		accepted, rejections := importvalidate.Validate(records)
+		// A parent already stored satisfies the parent rule for a row whose
+		// parent is absent from this file, per ADR-0002 — so validation has
+		// to be told what is already there before it can judge anything.
+		storedTypes, err := store.StoredTypes(r.Context(), pool, referencedAssetIDs(records))
+		if err != nil {
+			logger.Error("import: reading stored asset types failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal_error",
+				"could not read existing Assets to validate this Import against")
+			return
+		}
+
+		accepted, rejections := importvalidate.Validate(records, storedTypes)
 		for _, rej := range rejections {
 			logger.Info("import: row rejected",
-				"line", rej.Line, "asset_id", rej.AssetID, "message", rej.Message)
+				"line", rej.Line, "asset_id", rej.AssetID, "kind", string(rej.Kind), "message", rej.Message)
 		}
+		directCount, cascadeCount := countRejectionKinds(rejections)
 
 		result, err := store.Import(r.Context(), pool, toAssetWrites(accepted))
 		if err != nil {
@@ -98,14 +149,17 @@ func handleImports(pool *pgxpool.Pool) http.HandlerFunc {
 		}
 
 		logger.Info("import: committed",
-			"total_rows", len(records), "imported", result.ImportedCount, "rejected", len(rejections))
+			"total_rows", len(records), "imported", result.ImportedCount,
+			"rejected", len(rejections), "direct", directCount, "cascade", cascadeCount)
 		writeJSON(w, http.StatusOK, importResponse{
-			ImportID:      importID,
-			TotalRows:     len(records),
-			ImportedCount: result.ImportedCount,
-			RejectedCount: len(rejections),
-			Committed:     result.Committed,
-			Rejections:    itemsEnvelope[rejectionResponse]{Items: toRejectionResponses(rejections)},
+			ImportID:             importID,
+			TotalRows:            len(records),
+			ImportedCount:        result.ImportedCount,
+			RejectedCount:        len(rejections),
+			DirectRejectedCount:  directCount,
+			CascadeRejectedCount: cascadeCount,
+			Committed:            result.Committed,
+			Rejections:           itemsEnvelope[rejectionResponse]{Items: toRejectionResponses(rejections)},
 		})
 	}
 }

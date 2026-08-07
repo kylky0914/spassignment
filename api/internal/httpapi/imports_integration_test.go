@@ -24,6 +24,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -52,9 +54,13 @@ type importBody struct {
 	TotalRows     int    `json:"totalRows"`
 	ImportedCount int    `json:"importedCount"`
 	RejectedCount int    `json:"rejectedCount"`
-	Committed     bool   `json:"committed"`
-	Message       string `json:"message"`
-	Rejections    struct {
+
+	DirectRejectedCount  int  `json:"directRejectedCount"`
+	CascadeRejectedCount int  `json:"cascadeRejectedCount"`
+	Committed            bool `json:"committed"`
+
+	Message    string `json:"message"`
+	Rejections struct {
 		Items []rejectionBody `json:"items"`
 	} `json:"rejections"`
 }
@@ -444,5 +450,78 @@ func TestHandleImports_NoFileInRequest_ReturnsClearError(t *testing.T) {
 	errBody := decodeErrorBody(t, resp)
 	if errBody.Error.Code != "missing_file" {
 		t.Errorf("Error.Code = %q, want %q", errBody.Error.Code, "missing_file")
+	}
+}
+
+// TestHandleImports_SuppliedFixture_203AcceptedAnd19Rejected is ticket 06's
+// acceptance test, and the only one that exercises decode, both validation
+// passes, the fixpoint, the transaction boundary, the SQL and the schema
+// against the real supplied data in one go.
+//
+// The counts come from docs/csv-findings.md, which derives them
+// independently of this implementation (a throwaway Python script runs the
+// same two passes). They hold for a first Import into an empty database;
+// §4.1 lets a parent resolve from PostgreSQL rather than the upload, so the
+// same file against a populated database can legitimately differ.
+func TestHandleImports_SuppliedFixture_203AcceptedAnd19Rejected(t *testing.T) {
+	server, pool := testServer(t)
+
+	fixture, err := os.ReadFile(
+		filepath.Join("..", "..", "..", "docs", "take-home_assignment_kang_yang", "grid_assets.csv"))
+	if err != nil {
+		t.Fatalf("read supplied fixture: %v", err)
+	}
+
+	resp := postCSV(t, server.URL, string(fixture))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+	body := decodeImportBody(t, resp)
+
+	if !body.Committed {
+		t.Fatalf("Committed = false, want true — message: %s", body.Message)
+	}
+	if body.TotalRows != 222 {
+		t.Errorf("TotalRows = %d, want 222", body.TotalRows)
+	}
+	if body.ImportedCount != 203 {
+		t.Errorf("ImportedCount = %d, want 203", body.ImportedCount)
+	}
+	if body.RejectedCount != 19 {
+		t.Errorf("RejectedCount = %d, want 19", body.RejectedCount)
+	}
+	// total = imported + rejected, the invariant CONTEXT.md states.
+	if body.ImportedCount+body.RejectedCount != body.TotalRows {
+		t.Errorf("imported(%d) + rejected(%d) != total(%d)",
+			body.ImportedCount, body.RejectedCount, body.TotalRows)
+	}
+	if body.DirectRejectedCount+body.CascadeRejectedCount != body.RejectedCount {
+		t.Errorf("direct(%d) + cascade(%d) != rejected(%d)",
+			body.DirectRejectedCount, body.CascadeRejectedCount, body.RejectedCount)
+	}
+
+	// PNL-CY-D is the row docs/csv-findings.md singles out: it breaks no
+	// per-row rule and is caught only by walking the parent graph. Its
+	// message must say something specific about the chain rather than
+	// reporting a generic parent error.
+	var pnlCYD *rejectionBody
+	for i := range body.Rejections.Items {
+		if body.Rejections.Items[i].AssetID == "PNL-CY-D" {
+			pnlCYD = &body.Rejections.Items[i]
+		}
+	}
+	if pnlCYD == nil {
+		t.Fatal("PNL-CY-D was not Rejected — the graph pass did not run")
+	}
+	if !strings.Contains(pnlCYD.Message, "SWB-CY-C") {
+		t.Errorf("PNL-CY-D message = %q, want it to name the ancestor responsible", pnlCYD.Message)
+	}
+
+	var stored int
+	if err := pool.QueryRow(context.Background(), "SELECT count(*) FROM assets").Scan(&stored); err != nil {
+		t.Fatalf("count stored: %v", err)
+	}
+	if stored != 203 {
+		t.Errorf("assets table has %d rows, want 203", stored)
 	}
 }
