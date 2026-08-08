@@ -134,8 +134,8 @@ npx playwright install --with-deps chromium
 npm test
 ```
 
-Playwright truncates the `assets` table before each run, so runs do not contaminate each other. It
-imports the supplied fixture itself.
+Playwright truncates the `assets` table and loads the supplied fixture once before the run, so runs
+do not contaminate each other and the tests do not depend on prior state. The stack must be running.
 
 `TEST_DATABASE_URL` is optional for the Go suite: without it the integration tests **skip** with a
 clear message rather than failing, so `go test ./...` still passes on a machine with no database.
