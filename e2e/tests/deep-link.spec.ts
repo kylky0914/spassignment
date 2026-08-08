@@ -75,3 +75,35 @@ test("a link to an Asset that does not exist shows a not-found state, not an emp
   // diagnosable as a bad link rather than looking like data loss.
   await expect.poll(() => visibleTreeIds(page)).toContain("SS-001");
 });
+
+/**
+ * Regression: clicking a nested node selected its top-level Substation.
+ *
+ * A node's children are nested inside its own treeitem, so with selection
+ * bound to the treeitem a click on a descendant bubbled through every
+ * ancestor and the outermost won. The clicked row still took focus, so it
+ * looked like the click had worked while the details panel showed the
+ * Substation.
+ */
+test("clicking a nested child shows that child's details, not its ancestor's", async ({ page }) => {
+  await page.goto("/assets");
+
+  const substation = page.locator('[role="treeitem"][data-asset-id="SS-001"]');
+  await substation.locator("button").first().click();
+
+  const child = page.locator('[role="treeitem"][data-asset-id="SWB-001-1"]');
+  await child.locator(".tree-node__name").click();
+
+  // The panel, the URL and the highlight must all name the child.
+  await expect(page.getByRole("heading", { name: "Aurora 22kV Switchboard A" })).toBeVisible();
+  await expect(page).toHaveURL(/\/assets\/SWB-001-1$/);
+  await expect(page.locator('[role="treeitem"][aria-selected="true"]')).toHaveAttribute(
+    "data-asset-id",
+    "SWB-001-1",
+  );
+
+  // And the details are genuinely the switchboard's: it has five panels
+  // beneath it, where the Substation reports ten.
+  const panelCount = page.locator(".detail-panel__counts tr", { hasText: "Panel" }).last();
+  await expect(panelCount.locator("td")).toHaveText("5");
+});

@@ -79,10 +79,31 @@ export function AssetTreeNode({
       data-has-children={node.hasChildren}
       tabIndex={isFocused ? 0 : -1}
       className={isSelected ? "tree-node tree-node--selected" : "tree-node"}
-      onClick={() => onSelect(node.assetId)}
-      onFocus={() => onFocusNode(node.assetId)}
+      // Guarded to this treeitem. React's onFocus rides focusin, which
+      // bubbles, so without the check an ancestor would overwrite focusedId
+      // with its own id whenever a descendant took focus.
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) {
+          onFocusNode(node.assetId);
+        }
+      }}
     >
-      <div className="tree-node__row" style={{ paddingLeft: `${(level - 1) * 1.25}rem` }}>
+      {/*
+        Selection is bound to the row, not to the treeitem, because a node's
+        children live *inside* its own li as a nested ul[role="group"]. With
+        the handler on the li, a click on a descendant bubbled through every
+        ancestor treeitem and each ran its own onSelect — the outermost fired
+        last and won, so clicking any child selected its top-level Substation
+        while the clicked row still visibly took focus.
+
+        The row is a sibling of that nested group rather than an ancestor of
+        it, so a click inside the group never passes through it.
+      */}
+      <div
+        className="tree-node__row"
+        style={{ paddingLeft: `${(level - 1) * 1.25}rem` }}
+        onClick={() => onSelect(node.assetId)}
+      >
         {node.hasChildren ? (
           <button
             type="button"

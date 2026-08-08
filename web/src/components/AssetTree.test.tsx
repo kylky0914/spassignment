@@ -258,3 +258,65 @@ describe("AssetTree ARIA semantics and keyboard navigation", () => {
     expect(screen.queryByText("Aurora T1")).not.toBeInTheDocument();
   });
 });
+
+describe("selecting a nested node", () => {
+  /**
+   * Regression: clicking a child selected its top-level Substation instead.
+   *
+   * The click handler lived on the `li[role="treeitem"]`, and a node's
+   * children are nested inside that same `li` (as `ul[role="group"]`), so a
+   * click on a child bubbled through every ancestor treeitem and each one
+   * ran its own onSelect. The outermost fired last and won, which is why
+   * the details panel showed the Substation whichever descendant was
+   * clicked — and why the clicked row still took focus, making it look like
+   * the click had registered.
+   */
+  it("reports the clicked child, not its ancestor", async () => {
+    server.use(
+      http.get("/api/assets/roots", () => HttpResponse.json({ items: [substation()] })),
+      http.get("/api/assets/SS-001/children", () =>
+        HttpResponse.json({
+          items: [transformer({ assetId: "SWB-001-1", assetType: "SWITCHBOARD", assetName: "Aurora 22kV Switchboard A" })],
+        }),
+      ),
+    );
+
+    const selected: string[] = [];
+    renderWithProviders(<AssetTree onSelectAsset={(id) => selected.push(id)} />);
+
+    const root = await screen.findByRole("treeitem", { name: /Aurora Substation/ });
+    await userEvent.click(disclosureFor(root));
+
+    const child = await screen.findByRole("treeitem", { name: /Switchboard A/ });
+    await userEvent.click(within(child).getByText("Aurora 22kV Switchboard A"));
+
+    expect(selected).toEqual(["SWB-001-1"]);
+  });
+
+  it("marks only the clicked child as selected", async () => {
+    server.use(
+      http.get("/api/assets/roots", () => HttpResponse.json({ items: [substation()] })),
+      http.get("/api/assets/SS-001/children", () =>
+        HttpResponse.json({
+          items: [transformer({ assetId: "SWB-001-1", assetType: "SWITCHBOARD", assetName: "Aurora 22kV Switchboard A" })],
+        }),
+      ),
+    );
+
+    renderWithProviders(<AssetTree />);
+
+    const root = await screen.findByRole("treeitem", { name: /Aurora Substation/ });
+    await userEvent.click(disclosureFor(root));
+
+    const child = await screen.findByRole("treeitem", { name: /Switchboard A/ });
+    await userEvent.click(within(child).getByText("Aurora 22kV Switchboard A"));
+
+    await waitFor(() => {
+      const selectedIds = screen
+        .getAllByRole("treeitem")
+        .filter((item) => item.getAttribute("aria-selected") === "true")
+        .map((item) => item.dataset.assetId);
+      expect(selectedIds).toEqual(["SWB-001-1"]);
+    });
+  });
+});
