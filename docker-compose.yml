@@ -70,6 +70,18 @@ services:
         condition: service_healthy
     environment:
       TEST_DATABASE_URL: postgres://postgres:postgres@db:5432/assets_test?sslmode=disable
+    # Two tests read files that live outside the api/ build context: the
+    # supplied CSV fixture, and the frontend constant the upload-cap
+    # anti-drift test compares against. The build stage's WORKDIR is /src, so
+    # a test package at /src/internal/httpapi resolves ../../../docs to
+    # /docs — mounting them there read-only makes the containerized run cover
+    # exactly what the host run covers.
+    #
+    # Mounted rather than COPYed so the API image stays a Go binary and its
+    # migrations, with no fixture data or frontend source baked in.
+    volumes:
+      - ./docs:/docs:ro
+      - ./web:/web:ro
     command: ["go", "test", "./..."]
 
 volumes:
