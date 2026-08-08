@@ -7,11 +7,14 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kylky0914/spassignment/api/internal/domain"
 	"github.com/kylky0914/spassignment/api/internal/store"
 )
 
@@ -91,6 +94,65 @@ func handleAssetChildren(pool *pgxpool.Pool) http.HandlerFunc {
 			slog.Error("assets: query children failed", "asset_id", assetID, "error", err)
 			writeError(w, http.StatusInternalServerError, "internal_error",
 				"could not load children")
+			return
+		}
+		writeJSON(w, http.StatusOK, itemsEnvelope[assetNodeResponse]{
+			Items: toAssetNodeResponses(nodes),
+		})
+	}
+}
+
+// searchQueryParam and searchTypeParam name GET /api/assets/search's two
+// query parameters — ticket 11.
+const (
+	searchQueryParam = "q"
+	searchTypeParam  = "type"
+)
+
+// handleAssetSearch serves GET /api/assets/search?q=&type=: every Asset
+// whose Asset ID or Asset Name contains q, case-insensitively, optionally
+// narrowed to one Asset Type — ticket 11's answer to "find an Asset without
+// knowing where it sits in the hierarchy". Returns the same
+// assetNodeResponse shape /roots and /children return — identity, display
+// fields, hasChildren, never the full Asset record — so a result renders
+// and selects through the same tree-row component; selecting one loads its
+// own detail via the existing GET /api/assets/{id} (ticket 10).
+//
+// A missing or empty q is a 400, not an empty result list. The alternative
+// — treating no q as "match everything" — would turn this endpoint into an
+// unfiltered, arbitrarily-ordered-by-relevance-to-nothing page of the whole
+// register, which is not a search result by any reasonable reading of the
+// ticket's acceptance criteria ("an asset data manager finds an Asset by
+// typing part of its Asset ID or Name"): there is no fragment to match
+// against, so there is nothing to search for. 400 says that plainly rather
+// than silently returning up to searchResultLimit arbitrary rows. In
+// practice the frontend never issues this request before the user has
+// typed something, so this mainly protects a direct API caller.
+//
+// An unknown type is also a 400 with the same error envelope, per the
+// ticket's contract — never an empty result set, which would be
+// indistinguishable from "no Assets of a real, known type matched".
+func handleAssetSearch(pool *pgxpool.Pool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := strings.TrimSpace(r.URL.Query().Get(searchQueryParam))
+		if q == "" {
+			writeError(w, http.StatusBadRequest, "missing_query",
+				"q is required and must not be empty")
+			return
+		}
+
+		assetType := r.URL.Query().Get(searchTypeParam)
+		if assetType != "" && !domain.AssetType(assetType).IsKnown() {
+			writeError(w, http.StatusBadRequest, "unknown_asset_type",
+				fmt.Sprintf("unknown Asset Type %q", assetType))
+			return
+		}
+
+		nodes, err := store.Search(r.Context(), pool, q, assetType)
+		if err != nil {
+			slog.Error("assets: search failed", "q", q, "type", assetType, "error", err)
+			writeError(w, http.StatusInternalServerError, "internal_error",
+				"could not search Assets")
 			return
 		}
 		writeJSON(w, http.StatusOK, itemsEnvelope[assetNodeResponse]{

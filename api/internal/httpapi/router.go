@@ -22,13 +22,16 @@ func NewRouter(pool *pgxpool.Pool) http.Handler {
 	// Lazy tree explorer (ticket 09, docs/adr/0006): roots first paint,
 	// then one node's children on expansion.
 	mux.HandleFunc("GET /api/assets/roots", handleAssetRoots(pool))
+	// Search (ticket 11): find an Asset by a fragment of its Asset ID or
+	// Asset Name without knowing where it sits in the hierarchy.
+	mux.HandleFunc("GET /api/assets/search", handleAssetSearch(pool))
 	mux.HandleFunc("GET /api/assets/{id}/children", handleAssetChildren(pool))
 	// Details panel (ticket 10): one Asset's full detail plus descendant
-	// counts. Registered after the two more specific patterns above —
-	// net/http's ServeMux prefers the literal "roots" segment and the
-	// longer "{id}/children" pattern over this bare wildcard for any
-	// request either of them would also match, so there is no ambiguity
-	// despite all three sharing the /api/assets/ prefix.
+	// counts. Registered after the more specific patterns above —
+	// net/http's ServeMux prefers the literal "roots"/"search" segments and
+	// the longer "{id}/children" pattern over this bare wildcard for any
+	// request any of them would also match, so there is no ambiguity
+	// despite all four sharing the /api/assets/ prefix.
 	mux.HandleFunc("GET /api/assets/{id}", handleAssetDetail(pool))
 	return withPanicRecovery(withRequestLogging(mux))
 }

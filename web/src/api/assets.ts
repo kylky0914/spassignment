@@ -55,6 +55,21 @@ export const ASSET_TYPES_FOR_COUNTS = [
 ] as const;
 
 /**
+ * Every Asset Type (CONTEXT.md), in ASSIGNMENT.md §3's order — mirrors
+ * domain.AssetTypes() in api/internal/domain/asset_type.go. Unlike
+ * ASSET_TYPES_FOR_COUNTS, SUBSTATION is included: search (ticket 11) can
+ * find a Substation as easily as any piece of equipment, so its type filter
+ * dropdown needs the full five, not the four a descendant count can be.
+ */
+export const ALL_ASSET_TYPES = [
+  "SUBSTATION",
+  "TRANSFORMER",
+  "LV_BOARD",
+  "SWITCHBOARD",
+  "SWITCHBOARD_PANEL",
+] as const;
+
+/**
  * One Asset's full detail (CONTEXT.md), ticket 10's GET /api/assets/{id}:
  * every Attribute Field the tree's AssetNode omits, plus descendantCounts.
  * Mirrors api/internal/httpapi/assets.go's assetDetailResponse.
@@ -106,5 +121,34 @@ export async function fetchAssetChildren(assetId: string): Promise<AssetNode[]> 
   const body = await apiFetch<ItemsEnvelope<AssetNode>>(
     `/assets/${encodeURIComponent(assetId)}/children`,
   );
+  return body.items;
+}
+
+/**
+ * GET /api/assets/search?q=&type= — ticket 11: find an Asset by a fragment
+ * of its Asset ID or Asset Name, without knowing where it sits in the
+ * hierarchy. Matching is case-insensitive, server-side (never a client-side
+ * filter over whatever the lazy tree happens to have fetched), and capped
+ * server-side, mirroring api/internal/httpapi/assets.go's
+ * handleAssetSearch. Returns the same AssetNode shape /roots and /children
+ * return — identity, display fields, hasChildren, never a full Asset
+ * record — so a result renders and selects through the same components a
+ * tree row does; selecting one loads its own detail via fetchAssetDetail.
+ *
+ * assetType empty/undefined means no filter, mirrored as an omitted `type`
+ * param rather than `type=` — the server treats both the same, but omitting
+ * it keeps the request honest about "no opinion on type" vs. "filtered to
+ * an explicit empty string" (which is not a real Asset Type and would 400).
+ *
+ * q must be non-empty — the server 400s on a missing/empty q (see
+ * handleAssetSearch's doc comment for why), so callers (useAssetSearch)
+ * gate on a non-empty, debounced query before ever calling this.
+ */
+export async function fetchAssetSearch(q: string, assetType?: string): Promise<AssetNode[]> {
+  const params = new URLSearchParams({ q });
+  if (assetType) {
+    params.set("type", assetType);
+  }
+  const body = await apiFetch<ItemsEnvelope<AssetNode>>(`/assets/search?${params.toString()}`);
   return body.items;
 }

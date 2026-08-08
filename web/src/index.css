@@ -652,3 +652,62 @@ code {
 .detail-panel__status--error {
   color: var(--error, #b91c1c);
 }
+
+/* Ticket 11 — search above the tree. Plain input, plain list. */
+.asset-search {
+  display: block;
+  margin-bottom: 1rem;
+}
+
+.asset-search__controls {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.3rem 0.6rem;
+  align-items: center;
+  font-size: 0.85rem;
+}
+
+.asset-search__results {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.asset-search__results button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0.25rem 0.4rem;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+}
+
+.asset-search__results button:hover,
+.asset-search__results button[aria-current="true"] {
+  background: var(--selected, #e2e8f0);
+}
+
+.asset-search__name {
+  display: block;
+  font-size: 0.85rem;
+}
+
+.asset-search__meta {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--muted, #64748b);
+}
+
+.asset-search__status {
+  margin: 0.6rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted, #64748b);
+}
+
+.asset-search__status--error {
+  color: var(--error, #b91c1c);
+}

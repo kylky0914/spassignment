@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AssetTree } from "../components/AssetTree";
 import { AssetDetailPanel } from "../components/AssetDetailPanel";
+import { AssetSearch } from "../components/AssetSearch";
 
 /**
  * The lazy tree explorer's own route (ticket 09). Deliberately thin: this
@@ -25,7 +26,16 @@ export function ExplorerPage() {
     <section aria-labelledby="explorer-heading">
       <h1 id="explorer-heading">Asset explorer</h1>
       <div className="explorer">
-        <AssetTree onSelectAsset={setSelectedId} />
+        <div>
+          {/*
+            Search shares ExplorerPage's selectedId rather than owning its
+            own: an Asset reached by searching and one reached by walking
+            the tree are the same selection, and the details panel should
+            not be able to tell them apart.
+          */}
+          <AssetSearch onSelectAsset={setSelectedId} selectedId={selectedId} />
+          <AssetTree onSelectAsset={setSelectedId} />
+        </div>
         <AssetDetailPanel assetId={selectedId} />
       </div>
     </section>

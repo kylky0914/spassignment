@@ -134,6 +134,53 @@ func scanAssetNodes(rows pgx.Rows) ([]AssetNode, error) {
 	return nodes, nil
 }
 
+// searchResultLimit caps how many rows GET /api/assets/search returns —
+// ticket 11's acceptance checklist requires a server-side LIMIT, since the
+// register is not bounded in size, and a named constant rather than a
+// magic number inline in the query below.
+const searchResultLimit = 50
+
+// Search returns every Asset whose asset_id or asset_name contains q,
+// case-insensitively, optionally narrowed to one Asset Type — ticket 11.
+// This is how an asset data manager finds an Asset without knowing where it
+// sits in the hierarchy: by a fragment of either identifying field, rather
+// than by walking the tree from a Substation down.
+//
+// Matching uses ILIKE '%' || q || '%', the operator pg_trgm's GIN indexes
+// (assets_asset_id_trgm_idx, assets_asset_name_trgm_idx — see
+// migrations/sql/000002_create_assets_table.up.sql's comment) accelerate at
+// scale; the trigram index needs at least three characters of q to be
+// chosen over a sequential scan, but a shorter q still returns correct
+// results via the scan, so no minimum-length restriction is imposed here.
+//
+// assetType empty means no filter. httpapi validates assetType against the
+// known Asset Types before calling Search, so an unknown value never
+// reaches this query — Search itself trusts its caller on that point rather
+// than re-validating, the same division of responsibility store.Import
+// already draws with importvalidate upstream of it.
+//
+// Results share Roots/Children's stable name-then-id order and are capped
+// at searchResultLimit, returned as AssetNode — identity, display fields
+// and hasChildren, never the full Asset record — so a result can be
+// rendered and selected by the same tree-row component; selecting one loads
+// its own detail through the existing GET /api/assets/{id}.
+func Search(ctx context.Context, pool *pgxpool.Pool, q string, assetType string) ([]AssetNode, error) {
+	rows, err := pool.Query(ctx, `
+		SELECT `+assetNodeColumns+`
+		FROM assets
+		WHERE (asset_id ILIKE '%' || $1 || '%' OR asset_name ILIKE '%' || $1 || '%')
+		  AND ($2 = '' OR asset_type = $2)
+		ORDER BY asset_name, asset_id
+		LIMIT $3
+	`, q, assetType, searchResultLimit)
+	if err != nil {
+		return nil, fmt.Errorf("store: search assets q=%q type=%q: %w", q, assetType, err)
+	}
+	defer rows.Close()
+
+	return scanAssetNodes(rows)
+}
+
 // AssetDetail is the full Asset (CONTEXT.md) — every Attribute Field the
 // tree's AssetNode omits, plus DescendantCounts. GET /api/assets/{id}
 // (ticket 10) is the only caller; the tree explorer stays on AssetNode's
