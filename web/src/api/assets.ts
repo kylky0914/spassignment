@@ -152,3 +152,22 @@ export async function fetchAssetSearch(q: string, assetType?: string): Promise<A
   const body = await apiFetch<ItemsEnvelope<AssetNode>>(`/assets/search?${params.toString()}`);
   return body.items;
 }
+
+/**
+ * GET /api/assets/{id}/ancestors — ticket 12: the Asset's parent chain
+ * root-first, excluding the Asset itself. Mirrors handleAssetAncestors.
+ *
+ * One request rather than a client-side walk: an adjacency list points
+ * upward, so following the chain with repeated detail calls would be
+ * strictly sequential and the client could not know how many levels remain.
+ *
+ * A Substation returns an empty list; an unknown Asset is a 404 that
+ * surfaces as an ApiError, which is what distinguishes a stale deep link
+ * from a root-level Asset.
+ */
+export async function fetchAssetAncestors(assetId: string): Promise<AssetNode[]> {
+  const body = await apiFetch<ItemsEnvelope<AssetNode>>(
+    `/assets/${encodeURIComponent(assetId)}/ancestors`,
+  );
+  return body.items;
+}

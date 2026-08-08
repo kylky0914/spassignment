@@ -17,7 +17,7 @@ export function Layout({ children }: { children: ReactNode }) {
         </Link>
         <nav className="app-nav" aria-label="Primary">
           <Link to="/">Import</Link>
-          <Link to="/explorer">Explorer</Link>
+          <Link to="/assets">Explorer</Link>
         </nav>
       </header>
       <main className="app-main">{children}</main>

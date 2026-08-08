@@ -26,6 +26,9 @@ func NewRouter(pool *pgxpool.Pool) http.Handler {
 	// Asset Name without knowing where it sits in the hierarchy.
 	mux.HandleFunc("GET /api/assets/search", handleAssetSearch(pool))
 	mux.HandleFunc("GET /api/assets/{id}/children", handleAssetChildren(pool))
+	// Deep links (ticket 12): the parent chain of a selected Asset, so the
+	// tree can expand to reveal it after a refresh or a pasted link.
+	mux.HandleFunc("GET /api/assets/{id}/ancestors", handleAssetAncestors(pool))
 	// Details panel (ticket 10): one Asset's full detail plus descendant
 	// counts. Registered after the more specific patterns above —
 	// net/http's ServeMux prefers the literal "roots"/"search" segments and

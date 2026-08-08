@@ -346,3 +346,74 @@ func descendantCounts(ctx context.Context, pool *pgxpool.Pool, assetID string) (
 
 	return counts, nil
 }
+
+// Ancestors returns assetID's parent chain root-first, excluding assetID
+// itself — the Substation comes first and the Asset's immediate parent
+// last. Returns an empty slice for a Substation, which has no ancestors.
+//
+// One recursive query rather than a walk of unknown depth from the client:
+// an adjacency list stores a pointer to the parent, so following the chain
+// by repeated GET /api/assets/{id} would be strictly sequential, one round
+// trip per level, with the client unable to know how many are coming. The
+// hierarchy is only three deep today, but the depth is a property of the
+// data rather than of the API, and this endpoint costs the same at any
+// depth.
+//
+// The client needs this to expand the tree far enough to reveal a
+// deep-linked Asset — see ticket 12. It is the ancestors, not the Asset
+// itself, that have to be expanded.
+func Ancestors(ctx context.Context, pool *pgxpool.Pool, assetID string) ([]AssetNode, error) {
+	if err := requireAssetExists(ctx, pool, assetID); err != nil {
+		return nil, err
+	}
+
+	// The CTE's columns are aliased (chain_id, chain_parent_id) rather than
+	// carrying their natural names: assetNodeColumns selects bare, unqualified
+	// column names so it can be shared across every node query, and an
+	// unaliased chain would make `asset_id` ambiguous across the two
+	// relations in the join.
+	//
+	// depth counts hops away from assetID, so ordering by it descending
+	// yields root-first. assetID itself is depth 0 and is filtered out at
+	// the end rather than skipped in the anchor, which keeps the anchor a
+	// plain lookup.
+	rows, err := pool.Query(ctx, `
+		WITH RECURSIVE chain AS (
+			SELECT asset_id AS chain_id, parent_asset_id AS chain_parent_id, 0 AS depth
+			FROM assets
+			WHERE asset_id = $1
+		UNION ALL
+			SELECT parent.asset_id, parent.parent_asset_id, chain.depth + 1
+			FROM assets AS parent
+			JOIN chain ON parent.asset_id = chain.chain_parent_id
+		)
+		SELECT `+assetNodeColumns+`
+		FROM assets
+		JOIN chain ON chain.chain_id = assets.asset_id
+		WHERE chain.depth > 0
+		ORDER BY chain.depth DESC
+	`, assetID)
+	if err != nil {
+		return nil, fmt.Errorf("store: ancestors of %q: %w", assetID, err)
+	}
+	defer rows.Close()
+
+	return scanAssetNodes(rows)
+}
+
+// requireAssetExists turns "no such Asset" into an AssetNotFoundError so a
+// caller can distinguish it from an Asset that legitimately has no
+// ancestors. Both would otherwise return an empty list, and a stale deep
+// link would render as a Substation rather than as a clear not-found.
+func requireAssetExists(ctx context.Context, pool *pgxpool.Pool, assetID string) error {
+	var exists bool
+	err := pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM assets WHERE asset_id = $1)`, assetID).Scan(&exists)
+	if err != nil {
+		return fmt.Errorf("store: check asset %q exists: %w", assetID, err)
+	}
+	if !exists {
+		return &AssetNotFoundError{AssetID: assetID}
+	}
+	return nil
+}

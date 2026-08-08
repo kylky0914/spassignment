@@ -1,42 +1,77 @@
-import { useState } from "react";
+import { useNavigate, useParams } from "react-router";
 import { AssetTree } from "../components/AssetTree";
 import { AssetDetailPanel } from "../components/AssetDetailPanel";
 import { AssetSearch } from "../components/AssetSearch";
+import { useAssetAncestors } from "../hooks/useAssetAncestors";
+import { ApiError } from "../api/client";
 
 /**
- * The lazy tree explorer's own route (ticket 09). Deliberately thin: this
- * page owns the selected Asset id and nothing else — AssetTree owns the
- * data, expansion state and keyboard behaviour, and AssetDetailPanel owns
- * its own fetch. Selection lives here because it is the one fact both
- * halves need. Search (ticket 11) and unifying this with HomePage's import
- * workflow behind one screen (ticket 12) are not built here.
+ * The Asset explorer. Served at both `/assets` and `/assets/:assetId` —
+ * the same screen, with the route naming the selection.
  *
- * Routed at /explorer, not the more obvious /assets: nginx's SPA fallback
- * (web/nginx.conf) does `try_files $uri $uri/ /index.html`, and Vite's
- * build output puts every JS/CSS bundle under a real `dist/assets/`
- * directory — so a bare request for `/assets` matches that directory via
- * `$uri/` and nginx 301s it before React Router ever sees the request.
- * `/assets/:assetId` (ticket 12's future deep link) does not collide,
- * since only the exact bare segment matches the static directory.
+ * Selection lives in the URL rather than in component state, so a refresh
+ * or a pasted link restores the same view. Everything else derives from it:
+ * the details panel fetches that Asset, and the tree expands the branches
+ * above it.
+ *
+ * Expansion is `ancestorIds ∪ userToggledIds`, computed on render inside
+ * AssetTree rather than stored — see its comment for why an effect that
+ * seeds expansion from ancestors goes stale whichever way it is written.
+ * Manual expansions survive navigating between Assets because they live in
+ * the tree's own state, and are discarded on refresh; §4.4 requires only
+ * that ancestors be revealed, never that arbitrary exploration persist.
  */
 export function ExplorerPage() {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const { assetId } = useParams<{ assetId: string }>();
+  const navigate = useNavigate();
+  const selectedId = assetId ?? null;
+
+  const ancestorsQuery = useAssetAncestors(selectedId);
+
+  // A 404 from the ancestors call is how a stale link announces itself: the
+  // Asset named in the URL is not in the register. Distinguished from a
+  // transport failure, which is not the link's fault and should not tell
+  // the user their Asset does not exist.
+  const isNotFound =
+    ancestorsQuery.isError &&
+    ancestorsQuery.error instanceof ApiError &&
+    ancestorsQuery.error.status === 404;
+
+  function selectAsset(nextAssetId: string) {
+    navigate(`/assets/${encodeURIComponent(nextAssetId)}`);
+  }
 
   return (
     <section aria-labelledby="explorer-heading">
       <h1 id="explorer-heading">Asset explorer</h1>
+
+      {isNotFound && (
+        <div className="explorer__not-found" role="alert">
+          <p>
+            No Asset with ID <code>{selectedId}</code> exists. It may have been
+            removed, or the link may be mistyped.
+          </p>
+          <button type="button" onClick={() => navigate("/assets")}>
+            Clear selection
+          </button>
+        </div>
+      )}
+
       <div className="explorer">
         <div>
           {/*
-            Search shares ExplorerPage's selectedId rather than owning its
-            own: an Asset reached by searching and one reached by walking
-            the tree are the same selection, and the details panel should
-            not be able to tell them apart.
+            Search and the tree report selection the same way, so an Asset
+            reached by searching and one reached by walking the hierarchy
+            produce the same URL and the same view.
           */}
-          <AssetSearch onSelectAsset={setSelectedId} selectedId={selectedId} />
-          <AssetTree onSelectAsset={setSelectedId} />
+          <AssetSearch onSelectAsset={selectAsset} selectedId={selectedId} />
+          <AssetTree
+            onSelectAsset={selectAsset}
+            selectedId={selectedId}
+            ancestorIds={ancestorsQuery.data?.map((node) => node.assetId)}
+          />
         </div>
-        <AssetDetailPanel assetId={selectedId} />
+        <AssetDetailPanel assetId={isNotFound ? null : selectedId} />
       </div>
     </section>
   );

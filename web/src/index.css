@@ -711,3 +711,15 @@ code {
 .asset-search__status--error {
   color: var(--error, #b91c1c);
 }
+
+/* Ticket 12 — a stale deep link is a distinct state, not an empty tree. */
+.explorer__not-found {
+  margin: 0 0 1rem;
+  padding: 0.6rem 0.8rem;
+  border-left: 3px solid var(--error, #b91c1c);
+  font-size: 0.85rem;
+}
+
+.explorer__not-found p {
+  margin: 0 0 0.4rem;
+}

@@ -248,3 +248,37 @@ func handleAssetDetail(pool *pgxpool.Pool) http.HandlerFunc {
 		writeJSON(w, http.StatusOK, toAssetDetailResponse(detail))
 	}
 }
+
+// handleAssetAncestors serves GET /api/assets/{id}/ancestors: the Asset's
+// parent chain root-first, excluding the Asset itself.
+//
+// It exists so a client can expand the tree far enough to reveal a
+// deep-linked or searched-for Asset (ticket 12). Without it the client
+// would have to walk up one request at a time, not knowing how many levels
+// were left, before it could draw the path to the selection.
+//
+// A Substation returns an empty list; an unknown Asset returns 404. Those
+// are different answers and the store separates them deliberately —
+// collapsing both to an empty list would render a stale link as a
+// root-level Asset instead of a not-found.
+func handleAssetAncestors(pool *pgxpool.Pool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		assetID := r.PathValue("id")
+
+		nodes, err := store.Ancestors(r.Context(), pool, assetID)
+		if err != nil {
+			var notFound *store.AssetNotFoundError
+			if errors.As(err, &notFound) {
+				writeError(w, http.StatusNotFound, "asset_not_found", notFound.Error())
+				return
+			}
+			slog.Error("assets: query ancestors failed", "asset_id", assetID, "error", err)
+			writeError(w, http.StatusInternalServerError, "internal_error",
+				"could not load ancestors")
+			return
+		}
+		writeJSON(w, http.StatusOK, itemsEnvelope[assetNodeResponse]{
+			Items: toAssetNodeResponses(nodes),
+		})
+	}
+}

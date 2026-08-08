@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { useAssetRoots } from "../hooks/useAssetRoots";
 import { AssetTreeNode } from "./AssetTreeNode";
@@ -28,6 +28,19 @@ import { AssetTreeNode } from "./AssetTreeNode";
  */
 export interface AssetTreeProps {
   /**
+   * The Asset the route names, if any. The tree highlights it and shows the
+   * branches above it expanded.
+   */
+  selectedId?: string | null;
+
+  /**
+   * The selected Asset's ancestors, root-first. These are always expanded
+   * and cannot be collapsed — collapsing an ancestor would hide the
+   * selection, which is the one thing the route promised to show.
+   */
+  ancestorIds?: string[];
+
+  /**
    * Lifts selection to a parent that needs to react to it — the details
    * panel (ticket 10) renders whichever Asset is selected here.
    *
@@ -41,18 +54,49 @@ export interface AssetTreeProps {
   onSelectAsset?: (assetId: string) => void;
 }
 
-export function AssetTree({ onSelectAsset }: AssetTreeProps = {}) {
+export function AssetTree({
+  onSelectAsset,
+  selectedId: selectedIdProp,
+  ancestorIds,
+}: AssetTreeProps = {}) {
   const rootsQuery = useAssetRoots();
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [userToggledIds, setUserToggledIds] = useState<Set<string>>(() => new Set());
+  const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
 
-  // Selection is tracked here and mirrored outward, rather than being owned
-  // by the caller. aria-selected and the highlight are the tree's own
-  // business; the panel is a second reader of the same fact.
+  // Controlled by the route when a caller supplies selectedId, otherwise
+  // self-managed so the tree still works standalone.
+  const selectedId = selectedIdProp !== undefined ? selectedIdProp : ownSelectedId;
+
+  // Selection is mirrored outward rather than owned by the caller.
+  // aria-selected and the highlight are the tree's own business; the details
+  // panel and the URL are further readers of the same fact.
   function selectAsset(assetId: string) {
-    setSelectedId(assetId);
+    setOwnSelectedId(assetId);
     onSelectAsset?.(assetId);
   }
+
+  // Expansion is `ancestorIds ∪ userToggledIds`, computed on every render
+  // rather than stored.
+  //
+  // The alternative — keeping one expanded set in state and merging
+  // ancestors into it with an effect when the selection changes — is what
+  // makes this kind of tree go stale. The effect has to decide when to
+  // re-seed, and any answer is wrong somewhere: re-seed on every selection
+  // and you re-open branches the user deliberately collapsed; re-seed once
+  // and a deep link followed after the first render never expands. Deriving
+  // it means there is no moment at which the two can disagree.
+  //
+  // The consequence that matters: an ancestor cannot be collapsed. Toggling
+  // one adds it to userToggledIds, which is already a superset member, so
+  // the union is unchanged and the branch stays open. That is the intended
+  // behaviour rather than an accident of the data flow — collapsing an
+  // ancestor would hide the selected Asset.
+  const ancestorSet = useMemo(() => new Set(ancestorIds ?? []), [ancestorIds]);
+  const expandedIds = useMemo(
+    () => new Set([...ancestorSet, ...userToggledIds]),
+    [ancestorSet, userToggledIds],
+  );
+
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const treeRef = useRef<HTMLUListElement>(null);
 
@@ -65,7 +109,9 @@ export function AssetTree({ onSelectAsset }: AssetTreeProps = {}) {
   }, [rootsQuery.data, focusedId]);
 
   function toggleExpand(assetId: string) {
-    setExpandedIds((prev) => {
+    // Never touches ancestorIds, so an ancestor stays expanded however many
+    // times its control is activated — see the expandedIds comment above.
+    setUserToggledIds((prev) => {
       const next = new Set(prev);
       if (next.has(assetId)) {
         next.delete(assetId);
