@@ -62,19 +62,22 @@ describe("AssetDetailPanel", () => {
         .getAllByRole("row")
         .find((row) => within(row).getByRole("rowheader").textContent === assetType);
 
+    // Matched on the human label the panel renders, not the enum: the tree
+    // calls a SWITCHBOARD_PANEL a "Panel", and the details panel has to
+    // agree with it or the same Asset reads as two different types.
     for (const [assetType, expected] of [
-      ["TRANSFORMER", "0"],
-      ["LV_BOARD", "0"],
-      ["SWITCHBOARD", "0"],
-      ["SWITCHBOARD_PANEL", "5"],
+      ["Transformer", "0"],
+      ["LV board", "0"],
+      ["Switchboard", "0"],
+      ["Panel", "5"],
     ]) {
       const row = rowFor(assetType);
       expect(row, `no row for ${assetType}`).toBeDefined();
       expect(within(row!).getByRole("cell")).toHaveTextContent(expected);
     }
 
-    // SUBSTATION can never be a descendant, so it must never be a row.
-    expect(rowFor("SUBSTATION")).toBeUndefined();
+    // A Substation can never be a descendant, so it must never be a row.
+    expect(rowFor("Substation")).toBeUndefined();
   });
 
   it("groups immediate children by Asset Type", async () => {
@@ -95,8 +98,8 @@ describe("AssetDetailPanel", () => {
 
     renderWithProviders(<AssetDetailPanel assetId="SS-001" />);
 
-    expect(await screen.findByRole("heading", { name: "TRANSFORMER (2)" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "SWITCHBOARD (1)" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Transformer (2)" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Switchboard (1)" })).toBeInTheDocument();
   });
 
   it("shows its own error state with a retry, separate from the tree's", async () => {

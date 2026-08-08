@@ -2,6 +2,8 @@ import { useId, useState } from "react";
 import { useAssetSearch } from "../hooks/useAssetSearch";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { ALL_ASSET_TYPES } from "../api/assets";
+import { StatusBadge } from "./StatusBadge";
+import { formatAssetType } from "../lib/assetLabels";
 
 /**
  * Search (ticket 11): find an Asset by a fragment of its Asset ID or Asset
@@ -56,7 +58,7 @@ export function AssetSearch({ onSelectAsset, selectedId }: AssetSearchProps) {
           <option value="">Any</option>
           {ALL_ASSET_TYPES.map((type) => (
             <option key={type} value={type}>
-              {type}
+              {formatAssetType(type)}
             </option>
           ))}
         </select>
@@ -140,9 +142,8 @@ function SearchResults({
             onClick={() => onSelectAsset(result.assetId)}
           >
             <span className="asset-search__name">{result.assetName}</span>
-            <span className="asset-search__meta">
-              {result.assetId} · {result.assetType} · {result.operationalStatus}
-            </span>
+            <span className="asset-search__meta">{result.assetId}</span>
+            <StatusBadge status={result.operationalStatus} />
           </button>
         </li>
       ))}

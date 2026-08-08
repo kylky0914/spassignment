@@ -1,4 +1,6 @@
 import type { MouseEvent } from "react";
+import { StatusBadge } from "./StatusBadge";
+import { formatAssetType, formatOperationalStatus } from "../lib/assetLabels";
 import type { AssetNode } from "../api/assets";
 import { useAssetChildren } from "../hooks/useAssetChildren";
 
@@ -16,25 +18,6 @@ interface AssetTreeNodeProps {
 // Asset Type (CONTEXT.md) display labels. Falls back to the raw value for
 // any type this map does not know about, so an unexpected value degrades
 // gracefully instead of rendering blank.
-const ASSET_TYPE_LABELS: Record<string, string> = {
-  SUBSTATION: "Substation",
-  TRANSFORMER: "Transformer",
-  LV_BOARD: "LV board",
-  SWITCHBOARD: "Switchboard",
-  SWITCHBOARD_PANEL: "Panel",
-};
-
-// Exported so the details panel (ticket 10, AssetDetailPanel.tsx) can label
-// its immediate-children groups and descendant-count rows the same way the
-// tree labels a row — one label map, not two that could drift.
-export function formatAssetType(assetType: string): string {
-  return ASSET_TYPE_LABELS[assetType] ?? assetType;
-}
-
-export function formatOperationalStatus(status: string): string {
-  return status.replaceAll("_", " ").toLowerCase();
-}
-
 /**
  * One row of the lazy tree explorer (ticket 09, docs/adr/0006), recursive:
  * it renders itself, and — once expanded — the children it fetched as
@@ -115,11 +98,7 @@ export function AssetTreeNode({
         )}
         <span className="tree-node__name">{node.assetName}</span>
         <span className="tree-node__type">{formatAssetType(node.assetType)}</span>
-        <span
-          className={`tree-node__badge tree-node__badge--${node.operationalStatus.toLowerCase()}`}
-        >
-          {formatOperationalStatus(node.operationalStatus)}
-        </span>
+        <StatusBadge status={node.operationalStatus} />
         {isExpanded && node.hasChildren && childrenQuery.isFetching && (
           <span className="tree-node__loading" role="status">
             Loading…

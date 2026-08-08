@@ -2,6 +2,8 @@ import { useAssetDetail } from "../hooks/useAssetDetail";
 import { useAssetChildren } from "../hooks/useAssetChildren";
 import { ASSET_TYPES_FOR_COUNTS } from "../api/assets";
 import type { AssetNode } from "../api/assets";
+import { StatusBadge } from "./StatusBadge";
+import { formatAssetType } from "../lib/assetLabels";
 
 /**
  * The details panel (ticket 10): everything known about the selected Asset,
@@ -65,7 +67,9 @@ export function AssetDetailPanel({ assetId }: AssetDetailPanelProps) {
     <aside className="detail-panel" aria-labelledby="detail-heading">
       <h2 id="detail-heading">{asset.assetName}</h2>
       <p className="detail-panel__subtitle">
-        {asset.assetId} · {asset.assetType} · {asset.operationalStatus}
+        <span>{asset.assetId}</span>
+        <span>{formatAssetType(asset.assetType)}</span>
+        <StatusBadge status={asset.operationalStatus} />
       </p>
 
       <h3>Attributes</h3>
@@ -91,7 +95,7 @@ export function AssetDetailPanel({ assetId }: AssetDetailPanelProps) {
         <tbody>
           {ASSET_TYPES_FOR_COUNTS.map((assetType) => (
             <tr key={assetType}>
-              <th scope="row">{assetType}</th>
+              <th scope="row">{formatAssetType(assetType)}</th>
               <td>{asset.descendantCounts[assetType] ?? 0}</td>
             </tr>
           ))}
@@ -161,7 +165,7 @@ function ImmediateChildren({
       {[...byType.entries()].map(([assetType, nodes]) => (
         <div key={assetType} className="detail-panel__group">
           <h4>
-            {assetType} ({nodes.length})
+            {formatAssetType(assetType)} ({nodes.length})
           </h4>
           <ul>
             {nodes.map((node) => (
