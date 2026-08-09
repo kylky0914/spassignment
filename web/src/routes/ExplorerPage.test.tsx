@@ -139,11 +139,48 @@ describe("ExplorerPage deep links", () => {
     expect(screen.getByText("Root One")).toBeInTheDocument();
   });
 
+  it("does not call the ancestors endpoint when a root is selected directly from the roots list", async () => {
+    mockRegister();
+    let ancestorsCalls = 0;
+    server.use(
+      http.get("/api/assets/SS-2/ancestors", () => {
+        ancestorsCalls++;
+        return HttpResponse.json({ items: [] });
+      }),
+      http.get("/api/assets/SS-2", () =>
+        HttpResponse.json({ ...node("SS-2", "Root Two", "SUBSTATION", true), descendantCounts: {} }),
+      ),
+    );
+
+    renderAt("/assets");
+
+    // Root Two is already known from the roots list this render depends on
+    // — its ancestor chain is knowably empty without asking the API.
+    await userEvent.click(await screen.findByText("Root Two"));
+
+    await waitFor(() => {
+      const selected = screen
+        .getAllByRole("treeitem")
+        .filter((item) => item.getAttribute("aria-selected") === "true");
+      expect(selected[0]?.dataset.assetId).toBe("SS-2");
+    });
+
+    expect(ancestorsCalls).toBe(0);
+  });
+
   it("keeps manually expanded branches open when the selection changes", async () => {
     mockRegister();
     renderAt("/assets/SS-1");
 
-    await screen.findByText("Root One");
+    // Scoped to the tree row rather than matching "Root One" as text: that
+    // string is also the details panel's heading once SS-1's own detail
+    // loads, and matching on text alone is ambiguous the moment both are
+    // on screen together.
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("treeitem").map((item) => item.dataset.assetId),
+      ).toContain("SS-1"),
+    );
 
     // Open SS-2's branch by hand. It is not an ancestor of anything
     // selected, so only userToggledIds keeps it open.

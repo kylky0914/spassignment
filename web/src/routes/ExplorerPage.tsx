@@ -3,6 +3,7 @@ import { AssetTree } from "../components/AssetTree";
 import { AssetDetailPanel } from "../components/AssetDetailPanel";
 import { AssetSearch } from "../components/AssetSearch";
 import { useAssetAncestors } from "../hooks/useAssetAncestors";
+import { useAssetRoots } from "../hooks/useAssetRoots";
 import { ApiError } from "../api/client";
 
 /**
@@ -26,7 +27,19 @@ export function ExplorerPage() {
   const navigate = useNavigate();
   const selectedId = assetId ?? null;
 
-  const ancestorsQuery = useAssetAncestors(selectedId);
+  // A root Substation's ancestor chain is knowably empty, and the roots
+  // list already confirms it exists — asking /ancestors would only repeat
+  // what selecting it from that list already told us. rootsQuery shares
+  // AssetTree's own cache (same query key), so this costs no extra
+  // request: by the time a root is clickable at all, its data is already
+  // here. A selection this render has not yet seen as a root (a cold
+  // deep-link load, still-loading roots, or an Asset that turns out not to
+  // exist) still falls through to the network call below.
+  const rootsQuery = useAssetRoots();
+  const isKnownRoot = rootsQuery.data?.some((node) => node.assetId === selectedId) ?? false;
+
+  const ancestorsQuery = useAssetAncestors(isKnownRoot ? null : selectedId);
+  const ancestorIds = isKnownRoot ? [] : ancestorsQuery.data?.map((node) => node.assetId);
 
   // A 404 from the ancestors call is how a stale link announces itself: the
   // Asset named in the URL is not in the register. Distinguished from a
@@ -68,7 +81,7 @@ export function ExplorerPage() {
           <AssetTree
             onSelectAsset={selectAsset}
             selectedId={selectedId}
-            ancestorIds={ancestorsQuery.data?.map((node) => node.assetId)}
+            ancestorIds={ancestorIds}
           />
         </div>
         <AssetDetailPanel assetId={isNotFound ? null : selectedId} />
