@@ -1,0 +1,7 @@
+asset_id,parent_asset_id,asset_type,asset_name,operational_status,voltage_kv,rating_kva,manufacturer,model,serial_number,commissioned_date
+SS-E2E-01,,SUBSTATION,E2E New Substation,IN_SERVICE,22,,,,SUBE2E01,1/6/21
+TX-E2E-01,SS-E2E-01,TRANSFORMER,E2E New Transformer,IN_SERVICE,22,1500,Meridian Power Systems,TXR-1500,TXE2E01,2/6/21
+LVB-E2E-01,SS-E2E-01,LV_BOARD,E2E New LV Board,IN_SERVICE,22,,Northstar Electrical,LVB-400,LVE2E01,2/6/21
+SWB-E2E-01,SS-E2E-01,SWITCHBOARD,E2E New Switchboard,IN_SERVICE,22,,Arcwell Industries,SWB-22,SWE2E01,3/6/21
+PNL-E2E-N01,SWB-E2E-01,SWITCHBOARD_PANEL,E2E New Panel 1,IN_SERVICE,22,,Helios Gridworks,PNL-22,PNE2EN01,4/6/21
+PNL-E2E-N02,SWB-E2E-01,SWITCHBOARD_PANEL,E2E New Panel 2,MAINTENANCE,22,,Helios Gridworks,PNL-22,PNE2EN02,4/6/21

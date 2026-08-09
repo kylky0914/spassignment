@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse, delay } from "msw";
 import userEvent from "@testing-library/user-event";
 import { HomePage } from "./HomePage";
@@ -166,5 +166,107 @@ describe("HomePage import workflow", () => {
     // row outcomes at all, so ImportResults must not be on the page.
     expect(screen.queryByText("Import results")).not.toBeInTheDocument();
     expect(screen.queryByRole("definition")).not.toBeInTheDocument();
+  });
+});
+
+describe("HomePage reset button", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("does nothing when the confirmation is declined", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    let resetCalls = 0;
+    server.use(
+      http.post("/api/reset", () => {
+        resetCalls++;
+        return HttpResponse.json({ reset: true });
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderWithProviders(<HomePage />);
+
+    await user.click(screen.getByRole("button", { name: /reset data/i }));
+
+    expect(window.confirm).toHaveBeenCalled();
+    expect(resetCalls).toBe(0);
+    expect(screen.queryByText(/all assets removed/i)).not.toBeInTheDocument();
+  });
+
+  it("resets the register once confirmed, and confirms it happened", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    let resetCalls = 0;
+    server.use(
+      http.post("/api/reset", () => {
+        resetCalls++;
+        return HttpResponse.json({ reset: true });
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderWithProviders(<HomePage />);
+
+    await user.click(screen.getByRole("button", { name: /reset data/i }));
+
+    expect(await screen.findByText(/all assets removed/i)).toBeInTheDocument();
+    expect(resetCalls).toBe(1);
+  });
+
+  it("shows an error message when the reset request fails", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    server.use(
+      http.post("/api/reset", () =>
+        HttpResponse.json(
+          { error: { code: "internal_error", message: "could not reset the register" } },
+          { status: 500 },
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderWithProviders(<HomePage />);
+
+    await user.click(screen.getByRole("button", { name: /reset data/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not reset/i);
+  });
+});
+
+describe("HomePage health status", () => {
+  it("does not show the free-tier wake-up note once the API responds ok", async () => {
+    renderWithProviders(<HomePage />);
+
+    await waitFor(() => expect(screen.getByText("API status: ok")).toBeInTheDocument());
+    expect(screen.queryByText(/free tier/i)).not.toBeInTheDocument();
+  });
+
+  it("shows a free-tier wake-up note while the health check is still pending", async () => {
+    server.use(
+      http.get("/api/health", async () => {
+        await delay(50);
+        return HttpResponse.json({ status: "ok" });
+      }),
+    );
+
+    renderWithProviders(<HomePage />);
+
+    // The delayed handler above stands in for a Render free-tier cold
+    // start: the request is genuinely in flight, not instant and not
+    // failed, for the whole wake-up window.
+    expect(await screen.findByText(/free tier/i)).toBeInTheDocument();
+    expect(screen.getByText("API status: checking…")).toBeInTheDocument();
+
+    await waitFor(() => expect(screen.getByText("API status: ok")).toBeInTheDocument());
+    expect(screen.queryByText(/free tier/i)).not.toBeInTheDocument();
+  });
+
+  it("shows a free-tier wake-up note when the health check fails", async () => {
+    server.use(http.get("/api/health", () => HttpResponse.error()));
+
+    renderWithProviders(<HomePage />);
+
+    await waitFor(() => expect(screen.getByText("API status: unreachable")).toBeInTheDocument());
+    expect(screen.getByText(/free tier/i)).toBeInTheDocument();
   });
 });

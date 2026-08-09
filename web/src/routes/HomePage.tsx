@@ -1,5 +1,6 @@
 import { useHealth } from "../hooks/useHealth";
 import { useImportMutation } from "../hooks/useImportMutation";
+import { useResetMutation } from "../hooks/useResetMutation";
 import { ImportForm } from "../components/ImportForm";
 import { ImportResults } from "../components/ImportResults";
 import { ApiError } from "../api/client";
@@ -51,6 +52,7 @@ function describeImportError(error: unknown): string {
 export function HomePage() {
   const { data, isPending: healthPending, isError: healthError } = useHealth();
   const importMutation = useImportMutation();
+  const resetMutation = useResetMutation();
 
   const statusText = healthPending ? "checking…" : healthError ? "unreachable" : data.status;
   const isRefusedImport =
@@ -58,10 +60,25 @@ export function HomePage() {
     importMutation.error instanceof ApiError &&
     importMutation.error.status === REFUSED_IMPORT_STATUS;
 
+  // A native confirm() is the only guard, deliberately — see
+  // useResetMutation and api/internal/httpapi/reset.go's doc comments for
+  // why this stays this simple.
+  function handleReset() {
+    if (window.confirm("Delete every Asset? This cannot be undone.")) {
+      resetMutation.mutate();
+    }
+  }
+
   return (
     <section aria-labelledby="home-heading">
       <h1 id="home-heading">Import assets</h1>
       <p className="status-line">API status: {statusText}</p>
+      {(healthPending || healthError) && (
+        <p className="status-line" role="status" aria-live="polite">
+          Hosted on a free tier — if this is the first visit in a while, the API can take 30–60
+          seconds to wake up. This resolves on its own; no need to do anything.
+        </p>
+      )}
 
       <ImportForm
         onSubmit={(file) => importMutation.mutate(file)}
@@ -79,6 +96,24 @@ export function HomePage() {
       )}
 
       {importMutation.isSuccess && <ImportResults result={importMutation.data} />}
+
+      <div className="danger-zone">
+        <h2>Reset</h2>
+        <p className="status-line">Deletes every imported Asset. There is no undo.</p>
+        <button type="button" onClick={handleReset} disabled={resetMutation.isPending}>
+          {resetMutation.isPending ? "Resetting…" : "Reset data"}
+        </button>
+        {resetMutation.isSuccess && (
+          <p className="status-line" role="status">
+            All Assets removed.
+          </p>
+        )}
+        {resetMutation.isError && (
+          <p className="import-error" role="alert">
+            Could not reset the register. Try again.
+          </p>
+        )}
+      </div>
     </section>
   );
 }
