@@ -7,20 +7,6 @@ Go API · React + TypeScript SPA · PostgreSQL 16 · Docker Compose
 
 ---
 
-## Live demo
-
-**<https://spassignment.pages.dev>**
-
-Hosted on Cloudflare Pages (frontend) and Render's free tier (API + PostgreSQL) — see
-[`docs/agents/cloud.md`](./docs/agents/cloud.md) for the deploy steps.
-
-The Render free tier spins the API down after 1 minutes idle, so **the first request after a
-period of inactivity can take 30–60 seconds to wake up.** This is expected, not a bug — the app
-shows it on screen ("API status: checking…", with an explanatory note) rather than looking broken.
-Give it a moment and reload if the Import page seems stuck on "checking…".
-
----
-
 ## Prerequisites
 
 **Docker** is the only hard requirement. `docker compose up` builds and runs everything; nothing else
