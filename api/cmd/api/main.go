@@ -54,7 +54,7 @@ func run() error {
 
 	server := &http.Server{
 		Addr:    ":" + cfg.Port,
-		Handler: httpapi.NewRouter(pool),
+		Handler: httpapi.NewRouter(pool, cfg.CORSAllowedOrigin),
 	}
 
 	return serveUntilSignal(server)

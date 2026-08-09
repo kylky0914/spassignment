@@ -13,7 +13,7 @@ import (
 func TestHealthEndpoint_ReturnsOKAgainstLiveDatabase(t *testing.T) {
 	pool := dbtest.Pool(t)
 
-	server := httptest.NewServer(httpapi.NewRouter(pool))
+	server := httptest.NewServer(httpapi.NewRouter(pool, ""))
 	defer server.Close()
 
 	resp, err := http.Get(server.URL + "/api/health")

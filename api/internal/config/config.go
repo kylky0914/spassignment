@@ -17,6 +17,12 @@ type Config struct {
 	DatabaseURL string
 	// Port is the TCP port the HTTP server listens on. Defaults to 8080.
 	Port string
+	// CORSAllowedOrigin is the single origin permitted to make cross-origin
+	// requests, e.g. the Cloudflare Pages URL in the cloud deployment —
+	// see docs/agents/cloud.md. Empty under local Compose, where the
+	// frontend and API share an origin via nginx and no CORS header is
+	// needed at all.
+	CORSAllowedOrigin string
 }
 
 // Load reads configuration from the environment and validates it.
@@ -33,7 +39,8 @@ func Load() (Config, error) {
 	}
 
 	return Config{
-		DatabaseURL: databaseURL,
-		Port:        port,
+		DatabaseURL:       databaseURL,
+		Port:              port,
+		CORSAllowedOrigin: os.Getenv("CORS_ALLOWED_ORIGIN"),
 	}, nil
 }

@@ -38,6 +38,36 @@ func withRequestLogging(next http.Handler) http.Handler {
 	})
 }
 
+// withCORS adds the headers a cross-origin browser client needs, per
+// docs/agents/cloud.md: under local Compose the frontend and API share an
+// origin via nginx's proxy, but Cloudflare Pages and Render are different
+// origins, so the API has to grant access explicitly.
+//
+// allowedOrigin is a single static origin, not a dynamic allowlist — an
+// empty value (the local/Compose default) makes this middleware a no-op, so
+// nothing changes for the deployment this project actually ships against.
+func withCORS(allowedOrigin string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if allowedOrigin == "" {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
+			w.Header().Set("Vary", "Origin")
+
+			if r.Method == http.MethodOptions {
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept")
+				w.Header().Set("Access-Control-Max-Age", "600")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // withPanicRecovery turns a panicking handler into a 500 with the standard
 // error envelope instead of a crashed connection, and logs the panic
 // server-side. Applied outermost so it also covers withRequestLogging's own

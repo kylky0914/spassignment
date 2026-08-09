@@ -87,7 +87,7 @@ func testServer(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
 	}
 	pool := dbtest.Pool(t)
 
-	server := httptest.NewServer(httpapi.NewRouter(pool))
+	server := httptest.NewServer(httpapi.NewRouter(pool, ""))
 	t.Cleanup(server.Close)
 
 	t.Cleanup(func() {
