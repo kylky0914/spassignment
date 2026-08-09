@@ -194,5 +194,5 @@ Three verification findings are worth recording because they were **false greens
 | Spec and tickets                  | 0.5 hour  | `.scratch/asset-management/`                       |
 | Implementation agents supervision | 0.5 hour  | Ticket briefs, verification, corrections           |
 | Eval and Testing                  | 2 hours   |
-| Setup Cloud                       | 1 hour    |
-| **Total**                         | 9.5 hours |                                                    |
+| Setup Cloud                       | 1.5 hours |
+| **Total**                         | 10 hours  |                                                    |
