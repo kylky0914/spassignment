@@ -1,7 +1,8 @@
 # Deploy flow
 
 **Local: decided.** See [ADR-0009](../adr/0009-local-container-topology.md).
-**Cloud: intent recorded, not decided.** Deliberately deferred to a later phase — see below.
+**Cloud: underway.** The intent recorded below is now being executed — see [cloud.md](./cloud.md)
+for the concrete steps (Blueprint config, env vars, ordering, verification).
 
 ## What the assignment actually asks for
 
@@ -70,5 +71,7 @@ Documentation (5%) is actually marked on.
 
 - Whether any CI runs at all, and if so whether it gates the PRs described in
   [`git-flow.md`](./git-flow.md). ADR-0009's position is tests-only, if it happens.
-- Whether phase 2 happens at all. It is a 5% bonus against §8 listing cloud deployment as out of
-  scope; it proceeds only once every graded row is solid.
+
+See [cloud.md](./cloud.md) for everything phase 2 now needs: the Blueprint, the environment
+variables, the deploy ordering, and the free-tier constraints (cold start, the 30-day Postgres
+expiry, the Neon fallback trigger).

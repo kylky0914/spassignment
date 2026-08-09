@@ -30,7 +30,8 @@ Detail lives in one file per topic under [`docs/agents/`](./docs/agents/). Read 
 |---|---|---|
 | Harness | [harness.md](./docs/agents/harness.md) | The two skill sets, the `to-spec` → `to-tickets` → `implement` pipeline, context hygiene, which ECC rules apply |
 | Git flow | [git-flow.md](./docs/agents/git-flow.md) | Branch model, PR rules, merge strategy per hop, commit format, the enforcement hook |
-| Deploy flow | [deploy-flow.md](./docs/agents/deploy-flow.md) | Local Compose topology (decided, ADR-0009); cloud hosting recorded as phase-2 intent only |
+| Deploy flow | [deploy-flow.md](./docs/agents/deploy-flow.md) | Local Compose topology (decided, ADR-0009); cloud hosting phase-2 reasoning |
+| Cloud deploy | [cloud.md](./docs/agents/cloud.md) | Cloudflare Pages + Render steps, env vars, deploy ordering, free-tier constraints |
 | Issue tracker | [issue-tracker.md](./docs/agents/issue-tracker.md) | Issues and specs as markdown under `.scratch/<feature-slug>/` |
 | Triage labels | [triage-labels.md](./docs/agents/triage-labels.md) | The five canonical triage roles, recorded as a `Status:` line |
 | Domain docs | [domain.md](./docs/agents/domain.md) | Single-context — one `CONTEXT.md` and one `docs/adr/` at the repo root |

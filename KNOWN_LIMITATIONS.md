@@ -122,14 +122,20 @@ beyond the structured server logs, which do carry an import identifier on every 
 "Make it clear whether data was committed" is satisfied by the synchronous response, which is why
 this was not built.
 
-### No authentication, and no cloud deployment
+### No authentication
 
-Both explicitly out of scope. There is no auth layer of any kind: anyone who can reach the API can
-upload to it.
+Explicitly out of scope. There is no auth layer of any kind: anyone who can reach the API can upload
+to it. This matters more once cloud deployment (below) puts the API on a public URL than it does
+against `localhost`.
 
-Cloud hosting was deliberately deferred rather than attempted — the reasoning, and the two things
-that would have to be built for it (CORS, a build-time API base URL), are in
-[`docs/agents/deploy-flow.md`](./docs/agents/deploy-flow.md).
+### Cloud deployment is bonus scope, and not yet live
+
+CORS middleware and the build-time `VITE_API_BASE_URL` — the two things
+[`docs/agents/deploy-flow.md`](./docs/agents/deploy-flow.md) identified as needed before cloud hosting
+was possible — are now built. The deploy steps themselves (Cloudflare Pages + Render, both free tier)
+are in [`docs/agents/cloud.md`](./docs/agents/cloud.md); whether they have actually been run, and
+what the live URLs are, is not something this file tracks — see that document or the README for
+current status.
 
 ---
 

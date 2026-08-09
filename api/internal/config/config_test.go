@@ -11,6 +11,7 @@ func TestLoad(t *testing.T) {
 		name        string
 		databaseURL string
 		port        string
+		corsOrigin  string
 		wantErr     bool
 		wantPort    string
 	}{
@@ -27,6 +28,13 @@ func TestLoad(t *testing.T) {
 			wantPort:    "9090",
 		},
 		{
+			name:        "CORS_ALLOWED_ORIGIN is passed through unchanged",
+			databaseURL: "postgres://user:pass@localhost:5432/assets",
+			port:        "9090",
+			corsOrigin:  "https://spassignment.pages.dev",
+			wantPort:    "9090",
+		},
+		{
 			name:        "missing database url returns an error",
 			databaseURL: "",
 			port:        "9090",
@@ -38,6 +46,7 @@ func TestLoad(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("DATABASE_URL", tt.databaseURL)
 			t.Setenv("PORT", tt.port)
+			t.Setenv("CORS_ALLOWED_ORIGIN", tt.corsOrigin)
 
 			cfg, err := config.Load()
 
@@ -56,6 +65,9 @@ func TestLoad(t *testing.T) {
 			}
 			if cfg.Port != tt.wantPort {
 				t.Errorf("Port = %q, want %q", cfg.Port, tt.wantPort)
+			}
+			if cfg.CORSAllowedOrigin != tt.corsOrigin {
+				t.Errorf("CORSAllowedOrigin = %q, want %q", cfg.CORSAllowedOrigin, tt.corsOrigin)
 			}
 		})
 	}

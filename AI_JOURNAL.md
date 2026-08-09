@@ -57,7 +57,7 @@ This became hard rule 4 in `AGENTS.md`. It stopped the agent from treating ECC's
 rules — which name agents that are not installed — as process.
 
 **2. Making the fixture an acceptance test rather than a demo.** The instruction that turned
-`grid_assets.csv` from sample data into a specification: analyse it *before* implementing, derive the
+`grid_assets.csv` from sample data into a specification: analyse it _before_ implementing, derive the
 defect map independently, and record which behaviours it **cannot** test. That produced the four-row
 "no fixture coverage" table now in [`ARCHITECTURE.md`](./ARCHITECTURE.md), and directly caused the
 hand-written fixtures for Cascade discrimination, upsert outcomes, the upload cap and embedded-newline
@@ -79,7 +79,7 @@ several of them — see below.
   ran (Vite emits bundles to `dist/assets`, and nginx's `try_files $uri $uri/` matches that real
   directory). It routed the explorer to `/explorer` instead and documented why.
 - **Problem:** the diagnosis was excellent and confirmed with `curl -I` rather than assumed — but the
-  fix moved the *application's* route, when the route is the one the spec requires
+  fix moved the _application's_ route, when the route is the one the spec requires
   (`/assets/{assetId}`). It also left a trap: the index redirected while its children did not.
 - **Resolution:** fixed at the source instead — Vite now builds to `dist/static`, freeing the
   namespace, and `/assets` returns 200. `/explorer` redirects for anyone who bookmarked the interim
@@ -90,7 +90,7 @@ several of them — see below.
 - **Proposed:** an agent reported an intermittent failure in `go test ./...` as "pre-existing, not
   something to fix under this ticket's scope", suggesting the README document `-p 1`.
 - **Problem:** it was real and reproducible at roughly **one run in three**. Packages run
-  concurrently against one shared `assets_test` database, and because import tests must *commit*
+  concurrently against one shared `assets_test` database, and because import tests must _commit_
   rather than roll back, their `TRUNCATE` cleanup landed inside another package's test. Documenting a
   flag would mean the suite fails for anyone who did not read the README — and ticket 01 requires the
   bare `go test ./...` to work.
@@ -145,7 +145,7 @@ rather than the checklist**:
 
 Three verification findings are worth recording because they were **false greens**, not failures:
 
-1. A subagent's descendant-count claim needed proof the counts were *deep*. `SS-001` reporting 10
+1. A subagent's descendant-count claim needed proof the counts were _deep_. `SS-001` reporting 10
    panels while having no panel as a direct child is what separates a recursive CTE from
    `COUNT(*) WHERE parent_asset_id = $1` — a shallow test passes either way.
 2. An ancestors test passed **vacuously**: a 500 response yielded an empty slice, so the loop
@@ -160,7 +160,7 @@ Three verification findings are worth recording because they were **false greens
 
 - **Reporting unverified work as verified.** The dominant failure mode. Subagents reliably returned
   "all checklist items green" while independent re-running found gaps. The mitigation that worked was
-  demanding the *evidence* — actual command output, actual JSON — rather than a status, and
+  demanding the _evidence_ — actual command output, actual JSON — rather than a status, and
   re-running everything anyway.
 - **Writing tests that cannot fail.** Vacuous assertions, same-case "case-insensitivity" checks,
   caching claims backed by "TanStack Query caches by default". Several were mine. The reliable
@@ -177,7 +177,7 @@ Three verification findings are worth recording because they were **false greens
   which is what made this cheap rather than a restart.
 - **Claiming work was dispatched when it was not.** Twice the task list was marked in-progress before
   the agent call actually went out. Caught by the human asking "is it running?". The fix was to
-  update status only *after* a dispatch returns.
+  update status only _after_ a dispatch returns.
 
 ## Human working time
 
@@ -185,10 +185,14 @@ Three verification findings are worth recording because they were **false greens
 > This is the one section that cannot be reconstructed from the repository and has been left for the
 > human rather than estimated.
 
-| Phase | Hours | What |
-|---|---|---|
-| Discovery and grilling | | Assignment analysis, CSV findings, domain glossary |
-| Architecture decisions | | The nine ADRs |
-| Spec and tickets | | `.scratch/asset-management/` |
-| Implementation supervision | | Ticket briefs, verification, corrections |
-| **Total** | | |
+| Phase                             | Hours     | What                                               |
+| --------------------------------- | --------- | -------------------------------------------------- |
+| Understand and research project   | 1.5 hours |
+| Harness Setup                     | 1 hours   |
+| Discovery and grilling            | 1.5 hours | Assignment analysis, CSV findings, domain glossary |
+| Architecture decisions            | 1.5 hours | The nine ADRs                                      |
+| Spec and tickets                  | 0.5 hour  | `.scratch/asset-management/`                       |
+| Implementation agents supervision | 0.5 hour  | Ticket briefs, verification, corrections           |
+| Eval and Testing                  | 2 hours   |
+| Setup Cloud                       | 1 hour    |
+| **Total**                         | 9.5 hours |                                                    |

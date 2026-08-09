@@ -1,0 +1,39 @@
+# Render Blueprint for the Go API + its PostgreSQL database — see
+# docs/agents/cloud.md for the full deploy walkthrough and for why
+# CORS_ALLOWED_ORIGIN is left blank here rather than filled in.
+#
+# Render validates this file against its current schema when you create the
+# Blueprint (New + > Blueprint in the dashboard) and will show a clear error
+# if the schema has moved on since this was written — fix in the dashboard
+# rather than guessing.
+databases:
+  - name: spassignment-db
+    plan: free
+    postgresMajorVersion: "16"
+
+services:
+  - type: web
+    name: spassignment-api
+    runtime: docker
+    plan: free
+    dockerfilePath: api/Dockerfile
+    dockerContext: api
+    healthCheckPath: /api/health
+    envVars:
+      # Render's Postgres exposes an *internal* connection string for
+      # services in the same account/region — no public network hop, and it
+      # is what pgx/v5 needs no changes to consume, since it is still a
+      # standard postgres:// URL.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: spassignment-db
+          property: connectionString
+      # Deliberately not set here — the Cloudflare Pages URL is not known
+      # until Pages has deployed once. `sync: false` means Render leaves
+      # this blank and lets you set it by hand in the dashboard afterward,
+      # per docs/agents/cloud.md's ordering.
+      - key: CORS_ALLOWED_ORIGIN
+        sync: false
+      # PORT is injected by Render itself for Docker services — do not set
+      # it here. api/internal/config already reads whatever value Render
+      # supplies.

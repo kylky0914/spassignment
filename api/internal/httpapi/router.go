@@ -14,8 +14,10 @@ import (
 // check and, from ticket 04 onward, the Store module — a live
 // *pgxpool.Pool so the health check reflects real connectivity and imports
 // can open real transactions. Every route is wrapped in request logging
-// and panic recovery, per ticket 04's logging decision.
-func NewRouter(pool *pgxpool.Pool) http.Handler {
+// and panic recovery, per ticket 04's logging decision. corsAllowedOrigin
+// is the cloud deployment's single allowed cross-origin caller — see
+// withCORS and docs/agents/cloud.md; empty under local Compose.
+func NewRouter(pool *pgxpool.Pool, corsAllowedOrigin string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", handleHealth(pool))
 	mux.HandleFunc("POST /api/imports", handleImports(pool))
@@ -36,5 +38,5 @@ func NewRouter(pool *pgxpool.Pool) http.Handler {
 	// request any of them would also match, so there is no ambiguity
 	// despite all four sharing the /api/assets/ prefix.
 	mux.HandleFunc("GET /api/assets/{id}", handleAssetDetail(pool))
-	return withPanicRecovery(withRequestLogging(mux))
+	return withPanicRecovery(withRequestLogging(withCORS(corsAllowedOrigin)(mux)))
 }
