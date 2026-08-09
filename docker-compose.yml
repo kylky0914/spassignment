@@ -1,0 +1,88 @@
+# `docker compose up` is the whole contract — see
+# docs/adr/0009-local-container-topology.md. No manual step (migrations,
+# seeding, .env setup) is required beyond this command.
+#
+# `web` (ticket 03) is the third service: the built React SPA behind nginx,
+# proxying /api to `api` so the browser sees one origin.
+#
+# Credentials below are dev-only defaults for a local, throwaway database —
+# not secrets. Nothing is hardcoded in .go source; the API only ever reads
+# DATABASE_URL/PORT from its environment.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: assets
+    ports:
+      - "5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./deploy/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d assets"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build:
+      context: ./api
+      target: run
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@db:5432/assets?sslmode=disable
+      PORT: "8080"
+    ports:
+      - "8080:8080"
+
+  web:
+    build:
+      context: ./web
+      target: run
+      args:
+        # /api under Compose: nginx (web/nginx.conf) proxies it to `api` on
+        # the Compose network, so the browser sees one origin. Overridden at
+        # build time for the cloud phase — see docs/agents/deploy-flow.md.
+        VITE_API_BASE_URL: /api
+    depends_on:
+      - api
+    ports:
+      - "3001:80"
+
+  # `docker compose run --rm test` runs the Go suite with only Docker
+  # installed. Reuses the builder stage, which still has the toolchain and
+  # full source tree that the `run` stage discards. Profile-gated so a plain
+  # `docker compose up` starts only db, api and web, per the ticket's
+  # acceptance criteria — `run` still works without passing --profile
+  # explicitly.
+  test:
+    profiles: ["test"]
+    build:
+      context: ./api
+      target: build
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      TEST_DATABASE_URL: postgres://postgres:postgres@db:5432/assets_test?sslmode=disable
+    # Two tests read files that live outside the api/ build context: the
+    # supplied CSV fixture, and the frontend constant the upload-cap
+    # anti-drift test compares against. The build stage's WORKDIR is /src, so
+    # a test package at /src/internal/httpapi resolves ../../../docs to
+    # /docs — mounting them there read-only makes the containerized run cover
+    # exactly what the host run covers.
+    #
+    # Mounted rather than COPYed so the API image stays a Go binary and its
+    # migrations, with no fixture data or frontend source baked in.
+    volumes:
+      - ./docs:/docs:ro
+      - ./web:/web:ro
+    command: ["go", "test", "./..."]
+
+volumes:
+  db-data:

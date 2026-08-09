@@ -11,3 +11,8 @@
 .env
 .env.local
 *.local
+
+# Go build artifacts
+api/bin/
+*.test
+coverage.out
