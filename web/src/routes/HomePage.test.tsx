@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse, delay } from "msw";
 import userEvent from "@testing-library/user-event";
 import { HomePage } from "./HomePage";
@@ -166,6 +166,70 @@ describe("HomePage import workflow", () => {
     // row outcomes at all, so ImportResults must not be on the page.
     expect(screen.queryByText("Import results")).not.toBeInTheDocument();
     expect(screen.queryByRole("definition")).not.toBeInTheDocument();
+  });
+});
+
+describe("HomePage reset button", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("does nothing when the confirmation is declined", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    let resetCalls = 0;
+    server.use(
+      http.post("/api/reset", () => {
+        resetCalls++;
+        return HttpResponse.json({ reset: true });
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderWithProviders(<HomePage />);
+
+    await user.click(screen.getByRole("button", { name: /reset data/i }));
+
+    expect(window.confirm).toHaveBeenCalled();
+    expect(resetCalls).toBe(0);
+    expect(screen.queryByText(/all assets removed/i)).not.toBeInTheDocument();
+  });
+
+  it("resets the register once confirmed, and confirms it happened", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    let resetCalls = 0;
+    server.use(
+      http.post("/api/reset", () => {
+        resetCalls++;
+        return HttpResponse.json({ reset: true });
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderWithProviders(<HomePage />);
+
+    await user.click(screen.getByRole("button", { name: /reset data/i }));
+
+    expect(await screen.findByText(/all assets removed/i)).toBeInTheDocument();
+    expect(resetCalls).toBe(1);
+  });
+
+  it("shows an error message when the reset request fails", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    server.use(
+      http.post("/api/reset", () =>
+        HttpResponse.json(
+          { error: { code: "internal_error", message: "could not reset the register" } },
+          { status: 500 },
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderWithProviders(<HomePage />);
+
+    await user.click(screen.getByRole("button", { name: /reset data/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not reset/i);
   });
 });
 

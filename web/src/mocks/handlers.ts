@@ -28,6 +28,7 @@ export const handlers = [
       rejections: { items: [] },
     }),
   ),
+  http.post("/api/reset", () => HttpResponse.json({ reset: true })),
   // Empty-tree defaults for the lazy explorer (ticket 09,
   // api/internal/httpapi/assets.go). Individual tests override with
   // server.use(...) for anything with actual nodes — see

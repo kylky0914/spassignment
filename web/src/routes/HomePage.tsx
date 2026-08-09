@@ -1,5 +1,6 @@
 import { useHealth } from "../hooks/useHealth";
 import { useImportMutation } from "../hooks/useImportMutation";
+import { useResetMutation } from "../hooks/useResetMutation";
 import { ImportForm } from "../components/ImportForm";
 import { ImportResults } from "../components/ImportResults";
 import { ApiError } from "../api/client";
@@ -51,12 +52,22 @@ function describeImportError(error: unknown): string {
 export function HomePage() {
   const { data, isPending: healthPending, isError: healthError } = useHealth();
   const importMutation = useImportMutation();
+  const resetMutation = useResetMutation();
 
   const statusText = healthPending ? "checking…" : healthError ? "unreachable" : data.status;
   const isRefusedImport =
     importMutation.isError &&
     importMutation.error instanceof ApiError &&
     importMutation.error.status === REFUSED_IMPORT_STATUS;
+
+  // A native confirm() is the only guard, deliberately — see
+  // useResetMutation and api/internal/httpapi/reset.go's doc comments for
+  // why this stays this simple.
+  function handleReset() {
+    if (window.confirm("Delete every Asset? This cannot be undone.")) {
+      resetMutation.mutate();
+    }
+  }
 
   return (
     <section aria-labelledby="home-heading">
@@ -85,6 +96,24 @@ export function HomePage() {
       )}
 
       {importMutation.isSuccess && <ImportResults result={importMutation.data} />}
+
+      <div className="danger-zone">
+        <h2>Reset</h2>
+        <p className="status-line">Deletes every imported Asset. There is no undo.</p>
+        <button type="button" onClick={handleReset} disabled={resetMutation.isPending}>
+          {resetMutation.isPending ? "Resetting…" : "Reset data"}
+        </button>
+        {resetMutation.isSuccess && (
+          <p className="status-line" role="status">
+            All Assets removed.
+          </p>
+        )}
+        {resetMutation.isError && (
+          <p className="import-error" role="alert">
+            Could not reset the register. Try again.
+          </p>
+        )}
+      </div>
     </section>
   );
 }

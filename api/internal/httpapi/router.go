@@ -21,6 +21,9 @@ func NewRouter(pool *pgxpool.Pool, corsAllowedOrigin string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", handleHealth(pool))
 	mux.HandleFunc("POST /api/imports", handleImports(pool))
+	// Dev/demo convenience: truncates every Asset. See handleReset's own
+	// doc comment for why this ships with no confirmation server-side.
+	mux.HandleFunc("POST /api/reset", handleReset(pool))
 	// Lazy tree explorer (ticket 09, docs/adr/0006): roots first paint,
 	// then one node's children on expansion.
 	mux.HandleFunc("GET /api/assets/roots", handleAssetRoots(pool))
