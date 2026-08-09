@@ -62,6 +62,12 @@ export function HomePage() {
     <section aria-labelledby="home-heading">
       <h1 id="home-heading">Import assets</h1>
       <p className="status-line">API status: {statusText}</p>
+      {(healthPending || healthError) && (
+        <p className="status-line" role="status" aria-live="polite">
+          Hosted on a free tier — if this is the first visit in a while, the API can take 30–60
+          seconds to wake up. This resolves on its own; no need to do anything.
+        </p>
+      )}
 
       <ImportForm
         onSubmit={(file) => importMutation.mutate(file)}

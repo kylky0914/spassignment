@@ -168,3 +168,41 @@ describe("HomePage import workflow", () => {
     expect(screen.queryByRole("definition")).not.toBeInTheDocument();
   });
 });
+
+describe("HomePage health status", () => {
+  it("does not show the free-tier wake-up note once the API responds ok", async () => {
+    renderWithProviders(<HomePage />);
+
+    await waitFor(() => expect(screen.getByText("API status: ok")).toBeInTheDocument());
+    expect(screen.queryByText(/free tier/i)).not.toBeInTheDocument();
+  });
+
+  it("shows a free-tier wake-up note while the health check is still pending", async () => {
+    server.use(
+      http.get("/api/health", async () => {
+        await delay(50);
+        return HttpResponse.json({ status: "ok" });
+      }),
+    );
+
+    renderWithProviders(<HomePage />);
+
+    // The delayed handler above stands in for a Render free-tier cold
+    // start: the request is genuinely in flight, not instant and not
+    // failed, for the whole wake-up window.
+    expect(await screen.findByText(/free tier/i)).toBeInTheDocument();
+    expect(screen.getByText("API status: checking…")).toBeInTheDocument();
+
+    await waitFor(() => expect(screen.getByText("API status: ok")).toBeInTheDocument());
+    expect(screen.queryByText(/free tier/i)).not.toBeInTheDocument();
+  });
+
+  it("shows a free-tier wake-up note when the health check fails", async () => {
+    server.use(http.get("/api/health", () => HttpResponse.error()));
+
+    renderWithProviders(<HomePage />);
+
+    await waitFor(() => expect(screen.getByText("API status: unreachable")).toBeInTheDocument());
+    expect(screen.getByText(/free tier/i)).toBeInTheDocument();
+  });
+});
