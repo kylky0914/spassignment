@@ -96,6 +96,23 @@ the losing replicas block on boot, and a long migration becomes a rolling-restar
 For anything beyond a single instance, migrations belong in a separate job that runs before the new
 version starts.
 
+### Concurrent Imports referencing the same new parent are not coordinated
+
+`store.Import` resolves an unresolved parent's `asset_type` with a plain `SELECT` before its own
+`INSERT … ON CONFLICT`, inside its own transaction, with no locking against another Import running at
+the same time. If two Imports overlap and one introduces an Asset the other references as a
+brand-new parent, the second can commit `parent_type = NULL` for that row and fail
+`assets_permitted_parent_check` at commit — which rolls back that Import's **entire** transaction,
+rather than producing a clean per-row Rejection for just that one row.
+
+This is a narrow window — it only bites when two Imports overlap in time and reference the same
+not-yet-stored `asset_id` — and nothing here assumes concurrent operators, so it is recorded rather
+than fixed.
+
+**Removal path:** advisory-lock Imports against each other (the same mechanism already used for
+migrations), or re-validate parent existence inside the transaction immediately before commit rather
+than trusting the pre-write read.
+
 ### No import history
 
 The response to an upload is the only record that it happened. There is no table of past Imports, no
@@ -138,6 +155,16 @@ Branches expanded by hand survive navigating between Assets but not a page reloa
 Asset's ancestors are restored, since only the selection is in the URL. The requirement is that a
 refresh restores the selection and reveals its ancestors, which it does; persisting arbitrary
 exploration was not asked for and would mean putting the expanded set in the URL or in storage.
+
+### A row downstream of a cycle is labelled the same as a row inside one
+
+Root Resolution's cycle rejections are always a `DirectRejection` — appropriate for the rows actually
+forming the cycle, since no single ancestor's repair clears the rest. But a row whose only problem is
+that its parent chain *passes through* a cycle gets the identical label and a message naming the
+cycle it walked into, even though fixing the cycle would clear it too — the kind of relationship
+`CascadeRejection` exists to describe elsewhere. The row is still correctly excluded from the
+Accepted Set; only the Direct/Cascade classification is imprecise here. Cycles are not present in the
+supplied fixture, so nothing exercises this distinction today.
 
 ### A two-digit year pivot is assumed
 

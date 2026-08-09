@@ -135,6 +135,13 @@ rather than the checklist**:
   1,999-row CSV containing quoted multi-line values carries 2,124 physical newlines, so a
   newline-counting implementation refuses a legal file. The supplied data contains no such row, so
   nothing in the project would have caught it.
+- **Read the highest-risk domain logic by hand, independent of its own tests** — the graph fixpoint,
+  Root Resolution, and the transactional upsert — tracing termination and cascade behaviour rather
+  than trusting that green tests implied it. Found sound, with two edge cases neither the tests nor
+  `KNOWN_LIMITATIONS.md` covered: a concurrent-Import race on a brand-new parent, and cycle-downstream
+  rows sharing a cycle's `DirectRejection` label. Both recorded in
+  [`KNOWN_LIMITATIONS.md`](./KNOWN_LIMITATIONS.md) rather than fixed, since neither is exercised by
+  the supplied fixture or the assumed single-operator usage pattern.
 
 Three verification findings are worth recording because they were **false greens**, not failures:
 
